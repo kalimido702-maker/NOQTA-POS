@@ -15,4 +15,8 @@ export interface CartItem {
   productUnitId?: string; // ID of the ProductUnit record
   conversionFactor?: number; // How many base units = 1 of this unit
   selectedUnitName?: string; // Display name of selected unit
+  // Warehouse support
+  warehouseId?: string;
+  warehouseName?: string;
 }
+

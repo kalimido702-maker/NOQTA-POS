@@ -425,6 +425,78 @@ const TABLE_MAPPINGS: Record<string, TableMapping> = {
         ],
         clientOnlyFields: ['local_updated_at', 'items', 'customerName', 'invoiceNumber'],
     },
+    // WhatsApp Accounts - MySQL: name, phone, status, daily_limit, daily_sent, last_reset_date, anti_spam_delay, is_active, last_connected_at
+    whatsapp_accounts: {
+        fields: [
+            { clientField: 'id', serverField: 'id' },
+            { clientField: 'name', serverField: 'name' },
+            { clientField: 'phone', serverField: 'phone' },
+            { clientField: 'status', serverField: 'status', defaultValue: 'disconnected' },
+            { clientField: 'dailyLimit', serverField: 'daily_limit', defaultValue: 100 },
+            { clientField: 'dailySent', serverField: 'daily_sent', defaultValue: 0 },
+            { clientField: 'lastResetDate', serverField: 'last_reset_date', transform: toMySQLDateTime },
+            { clientField: 'antiSpamDelay', serverField: 'anti_spam_delay', defaultValue: 3000 },
+            { clientField: 'isActive', serverField: 'is_active', defaultValue: false },
+            { clientField: 'lastConnectedAt', serverField: 'last_connected_at', transform: toMySQLDateTime },
+            { clientField: 'createdAt', serverField: 'created_at', transform: toMySQLDateTime },
+        ],
+        clientOnlyFields: ['local_updated_at', 'qrCode'],
+    },
+    // WhatsApp Messages - MySQL: account_id, to_phone, message, media_type, media_url, status, retries, scheduled_at, sent_at, error
+    whatsapp_messages: {
+        fields: [
+            { clientField: 'id', serverField: 'id' },
+            { clientField: 'accountId', serverField: 'account_id', transform: validateId },
+            { clientField: 'to', serverField: 'to_phone' },
+            { clientField: 'message', serverField: 'message' },
+            { clientField: 'status', serverField: 'status', defaultValue: 'pending' },
+            { clientField: 'retries', serverField: 'retries', defaultValue: 0 },
+            { clientField: 'scheduledAt', serverField: 'scheduled_at', transform: toMySQLDateTime },
+            { clientField: 'sentAt', serverField: 'sent_at', transform: toMySQLDateTime },
+            { clientField: 'error', serverField: 'error' },
+            { clientField: 'createdAt', serverField: 'created_at', transform: toMySQLDateTime },
+        ],
+        clientOnlyFields: ['local_updated_at', 'media', 'metadata', 'errorAr'],
+    },
+    // WhatsApp Campaigns - MySQL: name, account_id, template, variables, target_type, filters, status, scheduled_at, total_recipients, sent_count, failed_count, completed_at
+    whatsapp_campaigns: {
+        fields: [
+            { clientField: 'id', serverField: 'id' },
+            { clientField: 'name', serverField: 'name' },
+            { clientField: 'accountId', serverField: 'account_id', transform: validateId },
+            { clientField: 'template', serverField: 'template' },
+            { clientField: 'variables', serverField: 'variables', transform: (v: any) => JSON.stringify(v) },
+            { clientField: 'targetType', serverField: 'target_type' },
+            { clientField: 'filters', serverField: 'filters', transform: (v: any) => v ? JSON.stringify(v) : null },
+            { clientField: 'status', serverField: 'status', defaultValue: 'draft' },
+            { clientField: 'scheduledAt', serverField: 'scheduled_at', transform: toMySQLDateTime },
+            { clientField: 'totalRecipients', serverField: 'total_recipients', defaultValue: 0 },
+            { clientField: 'sentCount', serverField: 'sent_count', defaultValue: 0 },
+            { clientField: 'failedCount', serverField: 'failed_count', defaultValue: 0 },
+            { clientField: 'completedAt', serverField: 'completed_at', transform: toMySQLDateTime },
+            { clientField: 'createdAt', serverField: 'created_at', transform: toMySQLDateTime },
+        ],
+        clientOnlyFields: ['local_updated_at'],
+    },
+    // WhatsApp Tasks - MySQL: type, account_id, status, current_step, current_index, total_items, data, error, paused_at, resumed_at
+    whatsapp_tasks: {
+        fields: [
+            { clientField: 'id', serverField: 'id' },
+            { clientField: 'type', serverField: 'type' },
+            { clientField: 'accountId', serverField: 'account_id', transform: validateId },
+            { clientField: 'status', serverField: 'status', defaultValue: 'running' },
+            { clientField: 'currentStep', serverField: 'current_step' },
+            { clientField: 'currentIndex', serverField: 'current_index', defaultValue: 0 },
+            { clientField: 'totalItems', serverField: 'total_items', defaultValue: 0 },
+            { clientField: 'data', serverField: 'data', transform: (v: any) => v ? JSON.stringify(v) : null },
+            { clientField: 'error', serverField: 'error' },
+            { clientField: 'pausedAt', serverField: 'paused_at', transform: toMySQLDateTime },
+            { clientField: 'resumedAt', serverField: 'resumed_at', transform: toMySQLDateTime },
+            { clientField: 'createdAt', serverField: 'created_at', transform: toMySQLDateTime },
+            { clientField: 'updatedAt', serverField: 'updated_at', transform: toMySQLDateTime },
+        ],
+        clientOnlyFields: ['local_updated_at'],
+    },
 };
 
 // ==================== Transformation Functions ====================

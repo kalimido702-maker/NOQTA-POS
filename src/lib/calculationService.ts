@@ -20,6 +20,8 @@ export interface ShiftSalesCalculation {
   cardSales: number;
   walletSales: number;
   returns: number;
+  cashReturns: number; // مرتجعات الفواتير النقدية فقط
+  creditReturns: number; // مرتجعات الفواتير الآجلة
   paymentMethodBreakdown: Record<
     string,
     {
@@ -28,6 +30,15 @@ export interface ShiftSalesCalculation {
       type: string;
     }
   >;
+  creditPaymentsBreakdown: Record<
+    string,
+    {
+      name: string;
+      amount: number;
+      type: string;
+    }
+  >;
+  totalCreditPayments: number;
 }
 
 export interface ExpectedCashCalculation {
@@ -37,8 +48,11 @@ export interface ExpectedCashCalculation {
   cashOut: number;
   expenses: number;
   returns: number;
+  cashReturns: number; // مرتجعات الفواتير النقدية فقط
+  creditReturns: number; // مرتجعات الفواتير الآجلة
   expectedCash: number;
   expensesList?: any[];
+  creditPaymentsCash?: number; // تسديدات الآجل النقدية
 }
 
 export interface DailySummaryCalculation {
@@ -47,7 +61,13 @@ export interface DailySummaryCalculation {
   totalSales: number;
   totalExpenses: number;
   totalReturns: number;
+  cashReturns: number; // مرتجعات فعلية (نقدية فقط)
+  creditReturns: number; // مرتجعات الآجل
+  totalCredit: number; // فواتير الآجل
+  creditInvoiceCount: number; // عدد فواتير الآجل
+  creditPaymentsReceived: number; // تسديدات الآجل المستلمة اليوم
   netProfit: number;
+  actualCash: number; // النقدية الفعلية
   paymentMethodSales: Record<string, { name: string; amount: number }>;
 }
 
@@ -115,7 +135,30 @@ async function getShiftCashMovements(shiftId: string): Promise<any[]> {
 }
 
 /**
+ * جلب مرتجعات المبيعات لوردية معينة
+ */
+async function getShiftSalesReturns(shiftId: string): Promise<any[]> {
+  const allReturns = await db.getAll<any>("salesReturns");
+  return allReturns.filter(
+    (r) => r.shiftId === shiftId || r.shiftId === shiftId.toString()
+  );
+}
+
+/**
+ * جلب تسديدات الآجل لوردية معينة
+ * هذه هي المبالغ التي يدفعها العملاء لتسديد فواتيرهم الآجلة
+ */
+async function getShiftCreditPayments(shiftId: string): Promise<any[]> {
+  const allPayments = await db.getAll<any>("payments");
+  return allPayments.filter(
+    (p) => p.shiftId === shiftId || p.shiftId === shiftId.toString()
+  );
+}
+
+/**
  * حساب تفصيل طرق الدفع من الفواتير
+ * ملاحظة: الفواتير الآجلة لا تُحسب في طرق الدفع لأنها ليست مبيعات نقدية
+ * المدفوعات الجزئية للآجل تُحسب في تسديدات الآجل بشكل منفصل
  */
 export function calculatePaymentMethodBreakdown(
   invoices: any[],
@@ -135,8 +178,14 @@ export function calculatePaymentMethodBreakdown(
     };
   });
 
-  // حساب المبلغ لكل طريقة دفع
+  // حساب المبلغ لكل طريقة دفع - فقط الفواتير غير الآجلة
   invoices.forEach((inv) => {
+    // الفواتير الآجلة لا تدخل في حسابات طرق الدفع
+    // لأن مبلغها لم يُحصّل كاملاً - المدفوعات الجزئية تُحسب في مكان آخر
+    if (inv.paymentType === "credit") {
+      return; // تخطي الفواتير الآجلة
+    }
+
     // النظام الجديد - paymentMethodAmounts
     if (
       inv.paymentMethodAmounts &&
@@ -147,7 +196,6 @@ export function calculatePaymentMethodBreakdown(
           let amountValue = parseFloat(amount) || 0;
 
           // معالجة الداتا القديمة: لو الفاتورة نقدية وطريقة الدفع متحددة لكن المبلغ = 0
-          // فدا معناه إن العميل دفع كل المبلغ (باق من داتا قديمة)
           if (amountValue === 0 && inv.paymentType === "cash") {
             amountValue = inv.total || 0;
           }
@@ -160,8 +208,6 @@ export function calculatePaymentMethodBreakdown(
           if (breakdown[methodId]) {
             breakdown[methodId].amount += amountValue;
           } else {
-            // طريقة دفع غير موجودة في القائمة الأساسية - نبحث عنها
-            // مهم: نبحث في paymentMethods الأصلية مش في الفاتورة
             const method = paymentMethods.find((pm: any) => pm.id === methodId || pm.id === methodId.toString());
             breakdown[methodId] = {
               name: method?.name || methodId,
@@ -200,6 +246,7 @@ export function calculatePaymentMethodBreakdown(
 
 /**
  * حساب مبيعات الوردية بالكامل
+ * يشمل المبيعات + تسديدات الآجل من رصيد العميل
  */
 export async function calculateShiftSales(
   shiftId: string
@@ -208,22 +255,52 @@ export async function calculateShiftSales(
 
   const invoices = await getShiftInvoices(shiftId);
   const paymentMethods = await db.getAll<any>("paymentMethods");
+  const creditPayments = await getShiftCreditPayments(shiftId);
 
   // حساب الإجماليات
   const totalSales = invoices.reduce((sum, inv) => sum + (inv.total || 0), 0);
   const totalInvoices = invoices.length;
 
-  // حساب تفصيل طرق الدفع
+  // حساب تفصيل طرق الدفع من الفواتير
   const paymentMethodBreakdown = calculatePaymentMethodBreakdown(
     invoices,
     paymentMethods
   );
 
+  // إضافة تسديدات الآجل (من رصيد العميل) لكل طريقة دفع
+  // هذا يضمن ظهورها في تقرير Z
+  creditPayments.forEach((payment) => {
+    const methodId = payment.paymentMethodId || payment.paymentMethod;
+    const amount = payment.amount || 0;
+
+    if (methodId && amount > 0) {
+      // البحث عن طريقة الدفع
+      const method = paymentMethods.find((pm: any) =>
+        pm.id === methodId || pm.id === methodId.toString() || pm.type === methodId
+      );
+
+      if (method && paymentMethodBreakdown[method.id]) {
+        paymentMethodBreakdown[method.id].amount += amount;
+      } else if (method) {
+        paymentMethodBreakdown[method.id] = {
+          name: method.name,
+          amount: amount,
+          type: method.type || "other",
+        };
+      } else {
+        // طريقة دفع غير معروفة - نضيفها للنقدي افتراضياً
+        const cashMethod = paymentMethods.find((pm: any) => pm.type === "cash");
+        if (cashMethod && paymentMethodBreakdown[cashMethod.id]) {
+          paymentMethodBreakdown[cashMethod.id].amount += amount;
+        }
+      }
+    }
+  });
+
   // حساب المبيعات حسب الفئة (cash/card/wallet)
   let cashSales = 0;
   let cardSales = 0;
   let walletSales = 0;
-  let returns = 0;
 
   Object.values(paymentMethodBreakdown).forEach((data) => {
     const category = categorizePaymentMethod({ type: data.type });
@@ -240,10 +317,59 @@ export async function calculateShiftSales(
     }
   });
 
-  // حساب المرتجعات
-  invoices.forEach((inv) => {
-    if (inv.returns) returns += inv.returns;
+  // حساب المرتجعات الفعلية من جدول salesReturns
+  const salesReturns = await getShiftSalesReturns(shiftId);
+  const allInvoices = await db.getAll<any>("invoices");
+
+  let returns = 0;
+  let cashReturns = 0; // مرتجعات الفواتير النقدية
+  let creditReturns = 0; // مرتجعات الفواتير الآجلة
+
+  salesReturns.forEach((ret) => {
+    const retTotal = ret.total || 0;
+    returns += retTotal;
+
+    // البحث عن الفاتورة الأصلية لتحديد نوع الدفع
+    const originalInvoice = allInvoices.find(
+      (inv: any) => inv.id === ret.originalInvoiceId
+    );
+
+    if (originalInvoice?.paymentType === "credit") {
+      // مرتجع فاتورة آجل - العميل لم يدفع أصلاً فلا يخصم من النقدي
+      creditReturns += retTotal;
+    } else {
+      // مرتجع فاتورة نقدية - يخصم من النقدي
+      cashReturns += retTotal;
+    }
   });
+
+  // إنشاء breakdown خاص بتسديدات الآجل فقط (للعرض في تقرير Z)
+  const creditPaymentsBreakdown: Record<string, { name: string; amount: number; type: string }> = {};
+  creditPayments.forEach((payment) => {
+    const methodId = payment.paymentMethodId || payment.paymentMethod;
+    const amount = payment.amount || 0;
+
+    if (methodId && amount > 0) {
+      const method = paymentMethods.find((pm: any) =>
+        pm.id === methodId || pm.id === methodId.toString() || pm.type === methodId
+      );
+
+      if (method) {
+        if (creditPaymentsBreakdown[method.id]) {
+          creditPaymentsBreakdown[method.id].amount += amount;
+        } else {
+          creditPaymentsBreakdown[method.id] = {
+            name: method.name,
+            amount: amount,
+            type: method.type || "other",
+          };
+        }
+      }
+    }
+  });
+
+  // حساب إجمالي تسديدات الآجل
+  const totalCreditPayments = creditPayments.reduce((sum, p) => sum + (p.amount || 0), 0);
 
   return {
     totalSales,
@@ -252,7 +378,11 @@ export async function calculateShiftSales(
     cardSales,
     walletSales,
     returns,
+    cashReturns,
+    creditReturns,
     paymentMethodBreakdown,
+    creditPaymentsBreakdown,
+    totalCreditPayments,
   };
 }
 
@@ -273,6 +403,7 @@ export async function calculateExpectedCash(
   const sales = await calculateShiftSales(shiftId);
   const expenses = await getShiftExpenses(shiftId);
   const movements = await getShiftCashMovements(shiftId);
+  const creditPayments = await getShiftCreditPayments(shiftId);
 
   // حساب الحركات النقدية
   const cashIn = movements
@@ -286,15 +417,23 @@ export async function calculateExpectedCash(
   // حساب المصروفات
   const totalExpenses = expenses.reduce((sum, e) => sum + e.amount, 0);
 
+  // حساب تسديدات الآجل النقدية
+  // فقط التسديدات التي تمت بالنقد تُضاف للنقدية المتوقعة
+  const creditPaymentsCash = creditPayments
+    .filter((p) => p.paymentMethod === "cash")
+    .reduce((sum, p) => sum + p.amount, 0);
+
   // المعادلة الموحدة للنقدية المتوقعة:
-  // النقدية المتوقعة = الرصيد الافتتاحي + المبيعات النقدية + الإيداعات - السحوبات - المصروفات - المرتجعات
+  // النقدية المتوقعة = الرصيد الافتتاحي + المبيعات النقدية + الإيداعات - السحوبات - المصروفات - المرتجعات النقدية فقط + تسديدات الآجل النقدية
+  // ملاحظة: لا نخصم مرتجعات الفواتير الآجلة لأن العميل لم يدفع أصلاً
   const expectedCash =
     shift.startingCash +
     sales.cashSales +
     cashIn -
     cashOut -
     totalExpenses -
-    sales.returns;
+    sales.cashReturns + // فقط مرتجعات الفواتير النقدية
+    creditPaymentsCash;
 
   return {
     startingCash: shift.startingCash,
@@ -303,8 +442,11 @@ export async function calculateExpectedCash(
     cashOut,
     expenses: totalExpenses,
     returns: sales.returns,
+    cashReturns: sales.cashReturns,
+    creditReturns: sales.creditReturns,
     expectedCash,
     expensesList: expenses,
+    creditPaymentsCash, // إضافة تسديدات الآجل للنتيجة
   };
 }
 
@@ -363,6 +505,53 @@ export async function calculateDailySummary(
     0
   );
 
+  // تصنيف المرتجعات حسب نوع الفاتورة الأصلية
+  const allInvoicesForReturns = await db.getAll<any>("invoices");
+  let cashReturns = 0;
+  let creditReturns = 0;
+
+  todayReturns.forEach((ret) => {
+    const retTotal = ret.total || 0;
+    const originalInvoice = allInvoicesForReturns.find(
+      (inv: any) => inv.id === ret.originalInvoiceId
+    );
+
+    if (originalInvoice?.paymentType === "credit") {
+      creditReturns += retTotal;
+    } else {
+      cashReturns += retTotal;
+    }
+  });
+
+  // حساب الآجل (الفواتير الآجلة - المبلغ الأصلي ناقص المدفوعات فقط)
+  // لا نستخدم remainingAmount لأن المرتجعات تغيره وبالتالي نعد الآجل مرتين
+  const creditInvoices = todayInvoices.filter(
+    (inv) => inv.paymentType === "credit"
+  );
+  const creditInvoiceCount = creditInvoices.length;
+  // الآجل = مجموع مبالغ الفواتير الآجلة - المدفوعات عليها
+  const totalCredit = creditInvoices.reduce(
+    (sum, inv) => {
+      const invoiceTotal = inv.total || 0;
+      const paidAmount = inv.paidAmount || 0;
+      return sum + (invoiceTotal - paidAmount);
+    },
+    0
+  );
+
+  // تسديدات الآجل المستلمة اليوم
+  const allPayments = await db.getAll<any>("payments");
+  const todayPayments = allPayments.filter((payment) => {
+    if (!payment.createdAt) return false;
+    const payDate = new Date(payment.createdAt);
+    payDate.setHours(0, 0, 0, 0);
+    return payDate.getTime() === targetDate.getTime();
+  });
+  const creditPaymentsReceived = todayPayments.reduce(
+    (sum, p) => sum + (p.amount || 0),
+    0
+  );
+
   // تفصيل طرق الدفع
   const paymentMethodBreakdown = calculatePaymentMethodBreakdown(
     todayInvoices,
@@ -379,13 +568,28 @@ export async function calculateDailySummary(
     };
   });
 
+  // حساب النقدية الفعلية: مبيعات نقدية فقط - مرتجعات نقدية - مصروفات + تسديدات آجل
+  const cashMethod = paymentMethods.find((pm: any) => pm.type === "cash");
+  const cashMethodSales = cashMethod ? (paymentMethodBreakdown[cashMethod.id]?.amount || 0) : 0;
+  const actualCash = cashMethodSales - cashReturns - totalExpenses + creditPaymentsReceived;
+
   return {
     date: targetDate.toISOString(),
     invoiceCount: todayInvoices.length,
     totalSales,
     totalExpenses,
     totalReturns,
-    netProfit: totalSales - totalExpenses - totalReturns,
+    cashReturns,
+    creditReturns,
+    totalCredit,
+    creditInvoiceCount,
+    creditPaymentsReceived,
+    // صافي الربح:
+    // المبيعات الإجمالية - المصروفات - المرتجعات النقدية - مبلغ الآجل المتبقي (غير المحصّل) + تسديدات الآجل
+    // ملاحظة: مرتجعات الآجل لا تُخصم لأنها بالفعل تقلل رصيد الآجل المتبقي (totalCredit)
+    // فلو خصمناها هنا هنكون عديناها مرتين
+    netProfit: totalSales - totalExpenses - cashReturns - totalCredit + creditPaymentsReceived,
+    actualCash,
     paymentMethodSales,
   };
 }

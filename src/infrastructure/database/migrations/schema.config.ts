@@ -341,4 +341,16 @@ export const STORES_SCHEMA: StoreConfig[] = [
       { name: "createdAt", keyPath: "createdAt", unique: false },
     ],
   },
+  {
+    name: "cashTransactions",
+    keyPath: "id",
+    indexes: [
+      { name: "category", keyPath: "category", unique: false },
+      { name: "type", keyPath: "type", unique: false },
+      { name: "userId", keyPath: "userId", unique: false },
+      { name: "shiftId", keyPath: "shiftId", unique: false },
+      { name: "date", keyPath: "date", unique: false },
+      { name: "createdAt", keyPath: "createdAt", unique: false },
+    ],
+  },
 ];

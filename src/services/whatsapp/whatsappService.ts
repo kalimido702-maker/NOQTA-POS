@@ -501,9 +501,8 @@ class WhatsAppService {
         return { success: false, message: ERROR_MESSAGES_AR.NO_ACTIVE_ACCOUNT };
       }
 
-      const message = `مرحباً ${
-        (customer as any).name
-      }،\n\nتذكير بموعد دفع القسط المستحق.\nيرجى التواصل معنا لإتمام الدفع.\n\nشكراً لتعاملكم معنا 🙏`;
+      const message = `مرحباً ${(customer as any).name
+        }،\n\nتذكير بموعد دفع القسط المستحق.\nيرجى التواصل معنا لإتمام الدفع.\n\nشكراً لتعاملكم معنا 🙏`;
 
       await this.sendMessage(
         activeAccount.id,
@@ -554,9 +553,8 @@ class WhatsAppService {
         return { success: false, message: ERROR_MESSAGES_AR.NO_ACTIVE_ACCOUNT };
       }
 
-      const message = `فاتورة رقم: ${(invoice as any).id}\nالمبلغ الإجمالي: ${
-        (invoice as any).total
-      }\nشكراً لتعاملكم معنا 🙏`;
+      const message = `فاتورة رقم: ${(invoice as any).id}\nالمبلغ الإجمالي: ${(invoice as any).total
+        }\nشكراً لتعاملكم معنا 🙏`;
 
       await this.sendMessage(
         activeAccount.id,
@@ -644,10 +642,35 @@ class WhatsAppService {
     data: any
   ): string {
     let message = template;
-    variables.forEach((variable) => {
-      const value = data[variable] || "";
-      message = message.replace(`{{${variable}}}`, value);
+
+    // Mapping للمتغيرات: الـ template بيستخدم أسماء معينة والـ data ممكن يكون فيها أسماء مختلفة
+    const variableMapping: Record<string, string> = {
+      "name": data.name || data.customerName || "",
+      "customerName": data.name || data.customerName || "",
+      "phone": data.phone || "",
+      "amount": (data.currentBalance || data.amount || 0).toLocaleString("ar-EG"),
+      "currentBalance": (data.currentBalance || 0).toLocaleString("ar-EG"),
+      "storeName": data.storeName || localStorage.getItem("storeName") || "متجرنا",
+      "installmentAmount": (data.installmentAmount || data.nextInstallment || 0).toLocaleString("ar-EG"),
+      "remainingAmount": (data.remainingAmount || data.currentBalance || 0).toLocaleString("ar-EG"),
+      "dueDate": data.dueDate || data.nextDueDate || "",
+    };
+
+    // استبدال كل المتغيرات في الرسالة
+    Object.entries(variableMapping).forEach(([key, value]) => {
+      const regex = new RegExp(`{{${key}}}`, "g");
+      message = message.replace(regex, String(value));
     });
+
+    // لو في متغيرات تانية مش في الـ mapping، نحاول نجيبها من الـ data مباشرة
+    variables.forEach((variable) => {
+      if (!variableMapping[variable]) {
+        const value = data[variable] || "";
+        const regex = new RegExp(`{{${variable}}}`, "g");
+        message = message.replace(regex, String(value));
+      }
+    });
+
     return message;
   }
 
@@ -675,7 +698,12 @@ class WhatsAppService {
       }
     }
 
-    return customers;
+    // إضافة storeName لكل customer عشان يتعوض في الـ template
+    const storeName = localStorage.getItem("storeName") || "متجرنا";
+    return customers.map((c: any) => ({
+      ...c,
+      storeName,
+    }));
   }
 
   private delay(ms: number): Promise<void> {

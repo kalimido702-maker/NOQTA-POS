@@ -180,12 +180,15 @@ export class SmartSyncManager extends EventEmitter {
     }
 
     private setupEventListeners(): void {
+        console.log('[SmartSync] Setting up event listeners...');
+
         // Online/Offline detection
         window.addEventListener('online', () => this.handleOnline());
         window.addEventListener('offline', () => this.handleOffline());
 
         // WebSocket events
         this.wsClient.on('connected', () => {
+            console.log('[SmartSync] WebSocket connected, will pull changes');
             if (this.config.pullOnConnect) {
                 this.pullChanges();
             }
@@ -193,10 +196,22 @@ export class SmartSyncManager extends EventEmitter {
 
         // Real-time sync updates from other users
         if (this.config.enableRealTime) {
+            console.log('[SmartSync] Registering real-time listeners (sync:update, update)');
+
+            // Listen for sync:update (preferred format)
             this.wsClient.on('sync:update', (event: SyncEvent) => {
+                console.log('[SmartSync] Received sync:update event:', event);
+                this.handleRemoteUpdate(event);
+            });
+
+            // Also listen for plain "update" as fallback
+            this.wsClient.on('update', (event: SyncEvent) => {
+                console.log('[SmartSync] Received update event:', event);
                 this.handleRemoteUpdate(event);
             });
         }
+
+        console.log('[SmartSync] Event listeners setup complete');
     }
 
     private getOrCreateDeviceId(): string {

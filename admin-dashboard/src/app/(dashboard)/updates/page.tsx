@@ -59,6 +59,8 @@ export default function UpdatesPage() {
     const [isLoading, setIsLoading] = useState(true);
     const [showAddDialog, setShowAddDialog] = useState(false);
     const [isCreating, setIsCreating] = useState(false);
+    const [isUploading, setIsUploading] = useState(false);
+    const [uploadProgress, setUploadProgress] = useState(0);
     const [stats, setStats] = useState({ win32: 0, darwin: 0, linux: 0 });
 
     const [newVersion, setNewVersion] = useState({
@@ -69,6 +71,7 @@ export default function UpdatesPage() {
         fileSize: 0,
         checksum: '',
         isMandatory: false,
+        fileName: '', // اسم الملف المرفوع
     });
 
     const fetchVersions = async () => {
@@ -98,6 +101,68 @@ export default function UpdatesPage() {
         fetchVersions();
     }, []);
 
+    // رفع ملف التحديث
+    const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+
+        setIsUploading(true);
+        setUploadProgress(0);
+
+        try {
+            const formData = new FormData();
+            formData.append('file', file);
+
+            // Upload with progress tracking using XMLHttpRequest
+            const xhr = new XMLHttpRequest();
+
+            xhr.upload.onprogress = (event) => {
+                if (event.lengthComputable) {
+                    const percent = Math.round((event.loaded / event.total) * 100);
+                    setUploadProgress(percent);
+                }
+            };
+
+            await new Promise<void>((resolve, reject) => {
+                xhr.onload = () => {
+                    if (xhr.status >= 200 && xhr.status < 300) {
+                        const response = JSON.parse(xhr.responseText);
+                        setNewVersion({
+                            ...newVersion,
+                            downloadUrl: response.fileName,
+                            fileSize: response.fileSize,
+                            checksum: response.checksum,
+                            fileName: response.fileName,
+                        });
+                        resolve();
+                    } else {
+                        reject(new Error('Upload failed'));
+                    }
+                };
+                xhr.onerror = () => reject(new Error('Network error'));
+
+                const apiUrl = process.env.NEXT_PUBLIC_API_URL || 'https://pos.api.zimflo.com';
+                xhr.open('POST', `${apiUrl}/api/updates/upload`);
+
+                // Add authorization header
+                const token = localStorage.getItem('admin_token');
+                if (token) {
+                    xhr.setRequestHeader('Authorization', `Bearer ${token}`);
+                }
+
+                xhr.send(formData);
+            });
+
+            alert('✅ تم رفع الملف بنجاح');
+        } catch (error) {
+            console.error('Error uploading file:', error);
+            alert('❌ فشل رفع الملف');
+        } finally {
+            setIsUploading(false);
+            setUploadProgress(0);
+        }
+    };
+
     const createVersion = async () => {
         try {
             setIsCreating(true);
@@ -119,6 +184,7 @@ export default function UpdatesPage() {
                 fileSize: 0,
                 checksum: '',
                 isMandatory: false,
+                fileName: '',
             });
             fetchVersions();
         } catch (error) {
@@ -340,32 +406,54 @@ export default function UpdatesPage() {
                             </div>
                         </div>
                         <div className="grid gap-2">
-                            <Label htmlFor="downloadUrl">رابط التحميل / اسم الملف *</Label>
-                            <Input
-                                id="downloadUrl"
-                                value={newVersion.downloadUrl}
-                                onChange={(e) => setNewVersion({ ...newVersion, downloadUrl: e.target.value })}
-                                placeholder="app-1.0.2-win.exe"
-                                dir="ltr"
-                            />
+                            <Label>ملف التحديث *</Label>
+                            <div className="flex flex-col gap-2">
+                                <div className="flex items-center gap-2">
+                                    <Input
+                                        type="file"
+                                        accept=".exe,.dmg,.zip,.AppImage,.deb"
+                                        onChange={handleFileUpload}
+                                        disabled={isUploading}
+                                        className="flex-1"
+                                    />
+                                </div>
+                                {isUploading && (
+                                    <div className="space-y-1">
+                                        <div className="h-2 bg-muted rounded-full overflow-hidden">
+                                            <div
+                                                className="h-full bg-primary transition-all duration-300"
+                                                style={{ width: `${uploadProgress}%` }}
+                                            />
+                                        </div>
+                                        <p className="text-xs text-muted-foreground text-center">
+                                            جاري الرفع... {uploadProgress}%
+                                        </p>
+                                    </div>
+                                )}
+                                {newVersion.fileName && (
+                                    <p className="text-sm text-green-600 flex items-center gap-1">
+                                        ✓ {newVersion.fileName}
+                                    </p>
+                                )}
+                            </div>
                         </div>
                         <div className="grid grid-cols-2 gap-4">
                             <div className="grid gap-2">
-                                <Label htmlFor="fileSize">حجم الملف (بايت)</Label>
+                                <Label htmlFor="fileSize">حجم الملف</Label>
                                 <Input
                                     id="fileSize"
-                                    type="number"
-                                    value={newVersion.fileSize}
-                                    onChange={(e) => setNewVersion({ ...newVersion, fileSize: parseInt(e.target.value) || 0 })}
+                                    value={newVersion.fileSize ? `${(newVersion.fileSize / 1024 / 1024).toFixed(2)} MB` : '-'}
+                                    disabled
+                                    className="bg-muted"
                                 />
                             </div>
                             <div className="grid gap-2">
                                 <Label htmlFor="checksum">SHA512 Checksum</Label>
                                 <Input
                                     id="checksum"
-                                    value={newVersion.checksum}
-                                    onChange={(e) => setNewVersion({ ...newVersion, checksum: e.target.value })}
-                                    placeholder="اختياري"
+                                    value={newVersion.checksum ? `${newVersion.checksum.substring(0, 20)}...` : '-'}
+                                    disabled
+                                    className="bg-muted text-xs"
                                     dir="ltr"
                                 />
                             </div>

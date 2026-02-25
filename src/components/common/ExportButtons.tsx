@@ -1,6 +1,6 @@
 import { Button } from "@/components/ui/button";
-import { Download, FileText, Printer } from "lucide-react";
-import { exportToPDF, exportToExcel, printReport } from "@/lib/reportExport";
+import { Download, FileText } from "lucide-react";
+import { exportToPDF, exportToExcel } from "@/lib/reportExport";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -45,10 +45,6 @@ export const ExportButtons = ({
     exportToExcel(exportOptions);
   };
 
-  const handlePrint = () => {
-    printReport(exportOptions);
-  };
-
   return (
     <div className="flex gap-2">
       <DropdownMenu>
@@ -75,11 +71,6 @@ export const ExportButtons = ({
           </DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
-
-      <Button variant="outline" onClick={handlePrint} className="gap-2">
-        <Printer className="h-4 w-4" />
-        طباعة
-      </Button>
     </div>
   );
 };

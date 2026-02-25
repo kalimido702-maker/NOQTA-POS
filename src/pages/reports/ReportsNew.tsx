@@ -237,6 +237,13 @@ const Reports = () => {
   const invoiceCount = filteredInvoices.length;
   const avgInvoiceValue = invoiceCount > 0 ? totalSales / invoiceCount : 0;
 
+  // حساب المرتجعات النقدية فقط (الفواتير الآجلة مش بتأثر على النقدية)
+  const cashReturnsTotal = filteredSalesReturns.reduce((sum, ret) => {
+    const originalInvoice = invoices.find(inv => inv.id === ret.originalInvoiceId);
+    if (originalInvoice?.paymentType === 'credit') return sum; // لا تخصم مرتجعات الآجل
+    return sum + ret.total;
+  }, 0);
+
   // مبيعات حسب طريقة الدفع - ديناميكية
   const salesByPaymentMethod = useMemo(() => {
     const methodSales: { [key: string]: { name: string; amount: number } } = {};
@@ -635,9 +642,8 @@ const Reports = () => {
             </CardHeader>
             <CardContent>
               <div
-                className={`text-2xl font-bold ${
-                  netProfit >= 0 ? "text-green-600" : "text-red-600"
-                }`}
+                className={`text-2xl font-bold ${netProfit >= 0 ? "text-green-600" : "text-red-600"
+                  }`}
               >
                 {formatCurrency(netProfit)}
               </div>
@@ -694,6 +700,76 @@ const Reports = () => {
             </CardContent>
           </Card>
         </div>
+
+        {/* ملخص التقفيلة اليومية */}
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <Receipt className="h-5 w-5" />
+              ملخص تقفيلة الفترة
+            </CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="grid grid-cols-2 md:grid-cols-5 gap-4">
+              <div className="text-center p-4 bg-green-50 dark:bg-green-950/30 rounded-lg border border-green-200">
+                <DollarSign className="h-6 w-6 mx-auto mb-2 text-green-600" />
+                <p className="text-sm text-muted-foreground">إجمالي المبيعات</p>
+                <p className="text-xl font-bold text-green-600">{formatCurrency(totalSales)}</p>
+              </div>
+              <div className="text-center p-4 bg-red-50 dark:bg-red-950/30 rounded-lg border border-red-200">
+                <RotateCcw className="h-6 w-6 mx-auto mb-2 text-red-600" />
+                <p className="text-sm text-muted-foreground">المرتجعات</p>
+                <p className="text-xl font-bold text-red-600">{formatCurrency(totalSalesReturns)}</p>
+              </div>
+              <div className="text-center p-4 bg-orange-50 dark:bg-orange-950/30 rounded-lg border border-orange-200">
+                <AlertTriangle className="h-6 w-6 mx-auto mb-2 text-orange-600" />
+                <p className="text-sm text-muted-foreground">المصروفات</p>
+                <p className="text-xl font-bold text-orange-600">{formatCurrency(totalExpenses)}</p>
+              </div>
+              <div className="text-center p-4 bg-purple-50 dark:bg-purple-950/30 rounded-lg border border-purple-200">
+                <TrendingUp className="h-6 w-6 mx-auto mb-2 text-purple-600" />
+                <p className="text-sm text-muted-foreground">صافي المبيعات</p>
+                <p className="text-xl font-bold text-purple-600">{formatCurrency(netSales)}</p>
+              </div>
+              <div className="text-center p-4 bg-blue-50 dark:bg-blue-950/30 rounded-lg border border-blue-200">
+                <CreditCard className="h-6 w-6 mx-auto mb-2 text-blue-600" />
+                <p className="text-sm text-muted-foreground">النقدية الفعلية</p>
+                <p className={`text-xl font-bold ${(() => {
+                  // النقدية الفعلية = المبيعات النقدية فقط - المرتجعات النقدية - المصروفات
+                  const cashMethodTotal = salesByPaymentMethod.find(m => {
+                    const pm = paymentMethods.find(p => p.name === m.name);
+                    return pm?.type === 'cash';
+                  })?.amount || 0;
+                  const actualCash = cashMethodTotal - cashReturnsTotal - totalExpenses;
+                  return actualCash >= 0 ? 'text-blue-600' : 'text-red-600';
+                })()}`}>
+                  {formatCurrency((() => {
+                    const cashMethodTotal = salesByPaymentMethod.find(m => {
+                      const pm = paymentMethods.find(p => p.name === m.name);
+                      return pm?.type === 'cash';
+                    })?.amount || 0;
+                    return cashMethodTotal - cashReturnsTotal - totalExpenses;
+                  })())}
+                </p>
+              </div>
+            </div>
+
+            {/* تفصيل حسب طرق الدفع */}
+            {salesByPaymentMethod.length > 0 && (
+              <div className="mt-4 pt-4 border-t">
+                <h4 className="font-semibold mb-3 text-sm">تفصيل حسب طريقة الدفع:</h4>
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
+                  {salesByPaymentMethod.map((method, idx) => (
+                    <div key={idx} className="flex justify-between items-center p-2 bg-muted/50 rounded">
+                      <span className="text-sm">{method.name}</span>
+                      <span className="font-semibold text-sm">{formatCurrency(method.amount)}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </CardContent>
+        </Card>
 
         {/* Charts Section */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -957,8 +1033,8 @@ const Reports = () => {
                       inv.paymentStatus === "paid"
                         ? "مدفوعة"
                         : inv.paymentStatus === "partial"
-                        ? "جزئي"
-                        : "غير مدفوعة",
+                          ? "جزئي"
+                          : "غير مدفوعة",
                   }))}
                   columns={[
                     { header: "رقم الفاتورة", dataKey: "id" },
@@ -1005,15 +1081,15 @@ const Reports = () => {
                               invoice.paymentStatus === "paid"
                                 ? "default"
                                 : invoice.paymentStatus === "partial"
-                                ? "secondary"
-                                : "destructive"
+                                  ? "secondary"
+                                  : "destructive"
                             }
                           >
                             {invoice.paymentStatus === "paid"
                               ? "مدفوعة"
                               : invoice.paymentStatus === "partial"
-                              ? "جزئي"
-                              : "غير مدفوعة"}
+                                ? "جزئي"
+                                : "غير مدفوعة"}
                           </Badge>
                         </TableCell>
                         <TableCell className="text-right font-bold">

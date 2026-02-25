@@ -222,12 +222,6 @@ export default function ClientDetailsPage() {
                                         <p className="font-medium">{client.taxNumber || '-'}</p>
                                     </div>
                                     <div>
-                                        <label className="text-sm text-muted-foreground">خطة الاشتراك</label>
-                                        <p className="font-medium">
-                                            <Badge variant="outline">{client.subscriptionPlan || 'Basic'}</Badge>
-                                        </p>
-                                    </div>
-                                    <div>
                                         <label className="text-sm text-muted-foreground">تاريخ التسجيل</label>
                                         <p className="font-medium">
                                             {client.createdAt ? new Date(client.createdAt).toLocaleDateString('ar-EG') : '-'}

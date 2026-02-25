@@ -33,6 +33,8 @@ import {
   Search,
   FileText,
   DollarSign,
+  Eye,
+  CreditCard,
 } from "lucide-react";
 import {
   db,
@@ -61,6 +63,10 @@ const Purchases = () => {
   const [currentShift, setCurrentShift] = useState<Shift | null>(null);
 
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
+  const [isViewDialogOpen, setIsViewDialogOpen] = useState(false);
+  const [isPaymentDialogOpen, setIsPaymentDialogOpen] = useState(false);
+  const [selectedPurchase, setSelectedPurchase] = useState<Purchase | null>(null);
+  const [paymentAmount, setPaymentAmount] = useState(0);
   const [selectedSupplier, setSelectedSupplier] = useState<Supplier | null>(
     null
   );
@@ -214,8 +220,8 @@ const Purchases = () => {
           formData.paidAmount >= total
             ? "paid"
             : formData.paidAmount > 0
-            ? "partial"
-            : "unpaid",
+              ? "partial"
+              : "unpaid",
         paidAmount: formData.paidAmount,
         remainingAmount: remaining,
         userId: user.id,
@@ -227,12 +233,12 @@ const Purchases = () => {
         installmentPlan:
           formData.paymentType === "installment"
             ? {
-                numberOfInstallments: formData.numberOfInstallments,
-                installmentAmount: formData.installmentAmount,
-                interestRate: 0,
-                startDate: new Date().toISOString(),
-                payments: [],
-              }
+              numberOfInstallments: formData.numberOfInstallments,
+              installmentAmount: formData.installmentAmount,
+              interestRate: 0,
+              startDate: new Date().toISOString(),
+              payments: [],
+            }
             : undefined,
       };
 
@@ -386,22 +392,22 @@ const Purchases = () => {
                               purchase.paymentStatus === "paid"
                                 ? "default"
                                 : purchase.paymentStatus === "partial"
-                                ? "secondary"
-                                : "destructive"
+                                  ? "secondary"
+                                  : "destructive"
                             }
                           >
                             {purchase.paymentStatus === "paid"
                               ? "مدفوعة"
                               : purchase.paymentStatus === "partial"
-                              ? "مدفوعة جزئياً"
-                              : "غير مدفوعة"}
+                                ? "مدفوعة جزئياً"
+                                : "غير مدفوعة"}
                           </Badge>
                           <Badge variant="outline">
                             {purchase.paymentType === "cash"
                               ? "نقدي"
                               : purchase.paymentType === "credit"
-                              ? "آجل"
-                              : "تقسيط"}
+                                ? "آجل"
+                                : "تقسيط"}
                           </Badge>
                         </div>
                         <p className="text-sm text-muted-foreground">
@@ -426,6 +432,32 @@ const Purchases = () => {
                             المتبقي: {formatCurrency(purchase.remainingAmount)}
                           </p>
                         )}
+                        <div className="flex gap-2 mt-2">
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => {
+                              setSelectedPurchase(purchase);
+                              setIsViewDialogOpen(true);
+                            }}
+                          >
+                            <Eye className="h-4 w-4" />
+                          </Button>
+                          {purchase.remainingAmount > 0 && can("purchases", "edit") && (
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              onClick={() => {
+                                setSelectedPurchase(purchase);
+                                setPaymentAmount(0);
+                                setIsPaymentDialogOpen(true);
+                              }}
+                            >
+                              <CreditCard className="h-4 w-4 mr-1" />
+                              سداد
+                            </Button>
+                          )}
+                        </div>
                       </div>
                     </div>
                   </Card>
@@ -813,6 +845,201 @@ const Purchases = () => {
                     إنشاء فاتورة الشراء
                   </Button>
                 )}
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+          {/* View Purchase Details Dialog */}
+          <Dialog open={isViewDialogOpen} onOpenChange={setIsViewDialogOpen}>
+            <DialogContent className="max-w-2xl max-h-[80vh] overflow-y-auto" dir="rtl">
+              <DialogHeader>
+                <DialogTitle>تفاصيل فاتورة الشراء</DialogTitle>
+              </DialogHeader>
+              {selectedPurchase && (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-2 gap-4">
+                    <div>
+                      <Label className="text-muted-foreground">رقم الفاتورة</Label>
+                      <p className="font-bold">{selectedPurchase.id}</p>
+                    </div>
+                    <div>
+                      <Label className="text-muted-foreground">المورد</Label>
+                      <p className="font-bold">{selectedPurchase.supplierName}</p>
+                    </div>
+                    <div>
+                      <Label className="text-muted-foreground">التاريخ</Label>
+                      <p>{formatDate(selectedPurchase.createdAt)}</p>
+                    </div>
+                    <div>
+                      <Label className="text-muted-foreground">المستخدم</Label>
+                      <p>{selectedPurchase.userName}</p>
+                    </div>
+                  </div>
+
+                  <div>
+                    <Label className="text-muted-foreground text-lg">المنتجات</Label>
+                    <Table className="mt-2">
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>المنتج</TableHead>
+                          <TableHead>الكمية</TableHead>
+                          <TableHead>سعر التكلفة</TableHead>
+                          <TableHead>الإجمالي</TableHead>
+                        </TableRow>
+                      </TableHeader>
+                      <TableBody>
+                        {selectedPurchase.items.map((item, index) => (
+                          <TableRow key={index}>
+                            <TableCell>{item.productName}</TableCell>
+                            <TableCell>{item.quantity}</TableCell>
+                            <TableCell>{formatCurrency(item.costPrice)}</TableCell>
+                            <TableCell>{formatCurrency(item.total)}</TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
+
+                  <Card className="p-4 bg-muted">
+                    <div className="grid grid-cols-2 gap-2">
+                      <div className="flex justify-between">
+                        <span>المجموع الفرعي:</span>
+                        <span className="font-bold">{formatCurrency(selectedPurchase.subtotal)}</span>
+                      </div>
+                      {selectedPurchase.tax > 0 && (
+                        <div className="flex justify-between">
+                          <span>الضريبة:</span>
+                          <span>{formatCurrency(selectedPurchase.tax)}</span>
+                        </div>
+                      )}
+                      {selectedPurchase.discount > 0 && (
+                        <div className="flex justify-between">
+                          <span>الخصم:</span>
+                          <span className="text-green-600">-{formatCurrency(selectedPurchase.discount)}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between col-span-2 pt-2 border-t">
+                        <span className="font-bold text-lg">الإجمالي:</span>
+                        <span className="font-bold text-lg text-blue-600">{formatCurrency(selectedPurchase.total)}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>المدفوع:</span>
+                        <span className="text-green-600">{formatCurrency(selectedPurchase.paidAmount)}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span>المتبقي:</span>
+                        <span className="text-red-600">{formatCurrency(selectedPurchase.remainingAmount)}</span>
+                      </div>
+                    </div>
+                  </Card>
+
+                  {selectedPurchase.notes && (
+                    <div>
+                      <Label className="text-muted-foreground">ملاحظات</Label>
+                      <p className="bg-muted p-2 rounded">{selectedPurchase.notes}</p>
+                    </div>
+                  )}
+                </div>
+              )}
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setIsViewDialogOpen(false)}>
+                  إغلاق
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+
+          {/* Payment Dialog */}
+          <Dialog open={isPaymentDialogOpen} onOpenChange={setIsPaymentDialogOpen}>
+            <DialogContent dir="rtl">
+              <DialogHeader>
+                <DialogTitle>تسديد دفعة للمورد</DialogTitle>
+              </DialogHeader>
+              {selectedPurchase && (
+                <div className="space-y-4">
+                  <div className="p-4 bg-muted rounded-lg">
+                    <div className="flex justify-between mb-2">
+                      <span>إجمالي الفاتورة:</span>
+                      <span className="font-bold">{formatCurrency(selectedPurchase.total)}</span>
+                    </div>
+                    <div className="flex justify-between mb-2">
+                      <span>المدفوع مسبقاً:</span>
+                      <span className="text-green-600">{formatCurrency(selectedPurchase.paidAmount)}</span>
+                    </div>
+                    <div className="flex justify-between text-lg font-bold">
+                      <span>المتبقي:</span>
+                      <span className="text-red-600">{formatCurrency(selectedPurchase.remainingAmount)}</span>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    <Label htmlFor="paymentAmount">مبلغ الدفعة</Label>
+                    <Input
+                      id="paymentAmount"
+                      type="number"
+                      min="0"
+                      max={selectedPurchase.remainingAmount}
+                      step="0.01"
+                      value={paymentAmount}
+                      onChange={(e) => setPaymentAmount(parseFloat(e.target.value) || 0)}
+                    />
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="w-full"
+                      onClick={() => setPaymentAmount(selectedPurchase.remainingAmount)}
+                    >
+                      سداد كامل المتبقي
+                    </Button>
+                  </div>
+                </div>
+              )}
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setIsPaymentDialogOpen(false)}>
+                  إلغاء
+                </Button>
+                <Button
+                  onClick={async () => {
+                    if (!selectedPurchase || paymentAmount <= 0) {
+                      toast.error("يرجى إدخال مبلغ صحيح");
+                      return;
+                    }
+                    if (paymentAmount > selectedPurchase.remainingAmount) {
+                      toast.error("المبلغ أكبر من المتبقي");
+                      return;
+                    }
+
+                    try {
+                      // Update purchase
+                      const updatedPurchase: Purchase = {
+                        ...selectedPurchase,
+                        paidAmount: selectedPurchase.paidAmount + paymentAmount,
+                        remainingAmount: selectedPurchase.remainingAmount - paymentAmount,
+                        paymentStatus:
+                          selectedPurchase.remainingAmount - paymentAmount <= 0
+                            ? "paid"
+                            : "partial",
+                      };
+                      await db.update("purchases", updatedPurchase);
+
+                      // Update supplier balance
+                      const supplier = suppliers.find(s => s.id === selectedPurchase.supplierId);
+                      if (supplier) {
+                        supplier.balance = Math.max(0, supplier.balance - paymentAmount);
+                        await db.update("suppliers", supplier);
+                      }
+
+                      toast.success("تم تسجيل الدفعة بنجاح");
+                      setIsPaymentDialogOpen(false);
+                      setSelectedPurchase(null);
+                      loadData();
+                    } catch (error) {
+                      console.error(error);
+                      toast.error("حدث خطأ أثناء تسجيل الدفعة");
+                    }
+                  }}
+                >
+                  تأكيد الدفعة
+                </Button>
               </DialogFooter>
             </DialogContent>
           </Dialog>

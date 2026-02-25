@@ -99,12 +99,236 @@ export default async function updateRoutes(fastify: FastifyInstance) {
     );
 
     /**
+     * Get latest version YAML for electron-updater (auto-detect platform)
+     * GET /api/updates/latest.yml
+     * Detects platform from User-Agent and returns YAML
+     */
+    fastify.get(
+        "/latest.yml",
+        async (
+            request: FastifyRequest,
+            reply: FastifyReply
+        ) => {
+            try {
+                // Detect platform from User-Agent
+                const userAgent = request.headers['user-agent'] || '';
+                let platform = 'win32'; // Default to Windows
+
+                if (userAgent.includes('Darwin') || userAgent.includes('Mac')) {
+                    platform = 'darwin';
+                } else if (userAgent.includes('Linux') && !userAgent.includes('Android')) {
+                    platform = 'linux';
+                }
+
+                console.log(`[Updates] latest.yml requested - User-Agent: ${userAgent}, detected platform: ${platform}`);
+
+                const versions = await query<AppVersion>(
+                    `SELECT * FROM app_versions 
+           WHERE platform = ? AND is_active = TRUE 
+           ORDER BY created_at DESC 
+           LIMIT 1`,
+                    [platform]
+                );
+
+                if (versions.length === 0) {
+                    return reply.code(404).send({ error: `No version found for platform: ${platform}` });
+                }
+
+                const v = versions[0];
+                // Use flat filename format - no slashes to avoid Windows directory issues in temp path
+                // electron-updater uses the URL path as part of the temp filename
+                const downloadFileName = `file-${v.id}.exe`;
+                const safeFileName = `mahaly-update-${v.version}.exe`;
+
+                console.log(`[Updates] YAML Response - version: ${v.version}, url: ${downloadFileName}, path: ${safeFileName}`);
+
+                const yaml = `version: ${v.version}
+files:
+  - url: ${downloadFileName}
+    sha512: ${v.checksum || ''}
+    size: ${v.file_size || 0}
+path: ${safeFileName}
+sha512: ${v.checksum || ''}
+releaseDate: ${new Date(v.created_at).toISOString()}
+`;
+                return reply.type('text/yaml').send(yaml);
+            } catch (error) {
+                console.error("[Updates] latest.yml error:", error);
+                return reply.code(500).send({ error: "Internal server error" });
+            }
+        }
+    );
+
+    /**
+     * Download update file with flat filename format
+     * GET /api/updates/file-{id}.exe
+     * This format avoids Windows temp file path issues with slashes
+     */
+    fastify.get(
+        "/file-:id.exe",
+        async (
+            request: FastifyRequest<{ Params: { id: string } }>,
+            reply: FastifyReply
+        ) => {
+            try {
+                const { id } = request.params;
+                console.log(`[Updates] File download requested: file-${id}.exe`);
+
+                const versions = await query<AppVersion>(
+                    `SELECT * FROM app_versions WHERE id = ?`,
+                    [id]
+                );
+
+                if (versions.length === 0) {
+                    console.log(`[Updates] Version not found: ${id}`);
+                    return reply.code(404).send({ error: "Version not found" });
+                }
+
+                const version = versions[0];
+                console.log(`[Updates] Found version: ${version.version}, download_url: ${version.download_url}`);
+
+                // If download_url is external URL, redirect
+                if (version.download_url && version.download_url.startsWith("http")) {
+                    console.log(`[Updates] Redirecting to external URL: ${version.download_url}`);
+                    return reply.redirect(version.download_url);
+                }
+
+                // Check if file exists locally
+                const uploadsDir = process.env.UPLOADS_DIR || "./uploads/releases";
+
+                let fileName = version.download_url;
+                if (!fileName) {
+                    console.log(`[Updates] No download_url set for version ${id}`);
+                    return reply.code(404).send({ error: "No download URL configured for this version" });
+                }
+
+                if (fileName.includes('/')) {
+                    fileName = path.basename(fileName);
+                }
+
+                const filePath = path.join(uploadsDir, fileName);
+                console.log(`[Updates] Looking for file at: ${filePath}`);
+
+                if (fs.existsSync(filePath)) {
+                    const stats = fs.statSync(filePath);
+                    console.log(`[Updates] File found, size: ${stats.size} bytes`);
+
+                    const stream = fs.createReadStream(filePath);
+                    return reply
+                        .header("Content-Type", "application/octet-stream")
+                        .header("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`)
+                        .header("Content-Length", stats.size)
+                        .send(stream);
+                }
+
+                console.log(`[Updates] File not found at: ${filePath}`);
+                return reply.code(404).send({ error: "File not found" });
+            } catch (error) {
+                console.error("[Updates] File download error:", error);
+                return reply.code(500).send({
+                    error: "Internal server error",
+                    details: error instanceof Error ? error.message : "Unknown error"
+                });
+            }
+        }
+    );
+
+    /**
      * Get latest version info for electron-updater
      * GET /api/updates/latest/:platform
-     * Returns YAML format for electron-updater
+     * Returns JSON format for electron-updater
      */
     fastify.get(
         "/latest/:platform",
+        async (
+            request: FastifyRequest<{ Params: { platform: string } }>,
+            reply: FastifyReply
+        ) => {
+            try {
+                let { platform } = request.params;
+
+                // Handle latest.yml requests - extract platform from path
+                // electron-updater requests: /latest/win32/latest.yml or /latest/darwin/latest.yml
+                if (platform.endsWith('.yml')) {
+                    // This is a direct .yml request, extract platform
+                    platform = platform.replace('-latest.yml', '').replace('latest.yml', '').replace('.yml', '');
+                }
+
+                // Map platform names
+                const platformMap: Record<string, string> = {
+                    "win32": "win32",
+                    "darwin": "darwin",
+                    "linux": "linux",
+                    "mac": "darwin",
+                    "win": "win32",
+                };
+
+                const dbPlatform = platformMap[platform.toLowerCase()] || platform;
+
+                const versions = await query<AppVersion>(
+                    `SELECT * FROM app_versions 
+           WHERE platform = ? AND is_active = TRUE 
+           ORDER BY created_at DESC 
+           LIMIT 1`,
+                    [dbPlatform]
+                );
+
+                if (versions.length === 0) {
+                    return reply.code(404).send({ error: "No version found for this platform" });
+                }
+
+                const v = versions[0];
+                const baseUrl = process.env.API_BASE_URL || `${request.protocol}://${request.hostname}`;
+
+                // Check if request wants YAML (from electron-updater)
+                const url = request.url;
+                if (url.includes('.yml') || request.headers.accept?.includes('text/yaml')) {
+                    // Return YAML format for electron-updater
+                    // url: full URL for download
+                    // path: simple filename for local temp file (no special chars for Windows)
+                    const downloadUrl = `${baseUrl}/api/updates/download/${v.id}`;
+                    const safeFileName = `mahaly-update-${v.version}.exe`; // Simple ASCII filename
+                    console.log(`[Updates] YAML Response - baseUrl: ${baseUrl}, downloadUrl: ${downloadUrl}`);
+                    const yaml = `version: ${v.version}
+files:
+  - url: ${downloadUrl}
+    sha512: ${v.checksum || ''}
+    size: ${v.file_size || 0}
+path: ${safeFileName}
+sha512: ${v.checksum || ''}
+releaseDate: ${new Date(v.created_at).toISOString()}
+`;
+                    console.log(`[Updates] YAML Content:\n${yaml}`);
+                    return reply.type('text/yaml').send(yaml);
+                }
+
+                // Return JSON format for direct API calls
+                return reply.send({
+                    version: v.version,
+                    files: [
+                        {
+                            url: `${baseUrl}/api/updates/download/${v.id}`,
+                            sha512: v.checksum,
+                            size: v.file_size,
+                        },
+                    ],
+                    path: v.download_url,
+                    sha512: v.checksum,
+                    releaseNotes: v.release_notes,
+                });
+            } catch (error) {
+                console.error("[Updates] Latest error:", error);
+                return reply.code(500).send({ error: "Internal server error" });
+            }
+        }
+    );
+
+    /**
+     * Handle electron-updater latest.yml requests
+     * GET /api/updates/latest/:platform/latest.yml
+     */
+    fastify.get(
+        "/latest/:platform/latest.yml",
         async (
             request: FastifyRequest<{ Params: { platform: string } }>,
             reply: FastifyReply
@@ -138,22 +362,23 @@ export default async function updateRoutes(fastify: FastifyInstance) {
                 const v = versions[0];
                 const baseUrl = process.env.API_BASE_URL || `${request.protocol}://${request.hostname}`;
 
-                // Return JSON format for electron-updater (generic provider)
-                return reply.send({
-                    version: v.version,
-                    files: [
-                        {
-                            url: `${baseUrl}/api/updates/download/${v.id}`,
-                            sha512: v.checksum,
-                            size: v.file_size,
-                        },
-                    ],
-                    path: v.download_url,
-                    sha512: v.checksum,
-                    releaseNotes: v.release_notes,
-                });
+                // Return YAML format for electron-updater
+                // url: full URL for download
+                // path: simple filename for local temp file (no special chars for Windows)
+                const downloadUrl = `${baseUrl}/api/updates/download/${v.id}`;
+                const safeFileName = `mahaly-update-${v.version}.exe`; // Simple ASCII filename
+                const yaml = `version: ${v.version}
+files:
+  - url: ${downloadUrl}
+    sha512: ${v.checksum || ''}
+    size: ${v.file_size || 0}
+path: ${safeFileName}
+sha512: ${v.checksum || ''}
+releaseDate: ${new Date(v.created_at).toISOString()}
+`;
+                return reply.type('text/yaml').send(yaml);
             } catch (error) {
-                console.error("[Updates] Latest error:", error);
+                console.error("[Updates] Latest YAML error:", error);
                 return reply.code(500).send({ error: "Internal server error" });
             }
         }
@@ -171,6 +396,7 @@ export default async function updateRoutes(fastify: FastifyInstance) {
         ) => {
             try {
                 const { id } = request.params;
+                console.log(`[Updates] Download requested for version: ${id}`);
 
                 const versions = await query<AppVersion>(
                     `SELECT * FROM app_versions WHERE id = ?`,
@@ -178,34 +404,79 @@ export default async function updateRoutes(fastify: FastifyInstance) {
                 );
 
                 if (versions.length === 0) {
+                    console.log(`[Updates] Version not found: ${id}`);
                     return reply.code(404).send({ error: "Version not found" });
                 }
 
                 const version = versions[0];
-
-                // Check if file exists locally
-                const uploadsDir = process.env.UPLOADS_DIR || "./uploads/releases";
-                const filePath = path.join(uploadsDir, version.download_url);
-
-                if (fs.existsSync(filePath)) {
-                    // Serve local file
-                    const stream = fs.createReadStream(filePath);
-                    return reply
-                        .header("Content-Type", "application/octet-stream")
-                        .header("Content-Disposition", `attachment; filename="${path.basename(filePath)}"`)
-                        .header("Content-Length", version.file_size)
-                        .send(stream);
-                }
+                console.log(`[Updates] Found version: ${version.version}, download_url: ${version.download_url}`);
 
                 // If download_url is external URL, redirect
-                if (version.download_url.startsWith("http")) {
+                if (version.download_url && version.download_url.startsWith("http")) {
+                    console.log(`[Updates] Redirecting to external URL: ${version.download_url}`);
                     return reply.redirect(version.download_url);
                 }
 
-                return reply.code(404).send({ error: "File not found" });
+                // Check if file exists locally
+                const uploadsDir = process.env.UPLOADS_DIR || "./uploads/releases";
+
+                // Handle different download_url formats
+                let fileName = version.download_url;
+                if (!fileName) {
+                    console.log(`[Updates] No download_url set for version ${id}`);
+                    return reply.code(404).send({ error: "No download URL configured for this version" });
+                }
+
+                // If download_url is a full path, extract filename
+                if (fileName.includes('/')) {
+                    fileName = path.basename(fileName);
+                }
+
+                const filePath = path.join(uploadsDir, fileName);
+                console.log(`[Updates] Looking for file at: ${filePath}`);
+
+                if (fs.existsSync(filePath)) {
+                    const stats = fs.statSync(filePath);
+                    console.log(`[Updates] File found, size: ${stats.size} bytes`);
+
+                    const stream = fs.createReadStream(filePath);
+                    // Use ASCII-safe filename for Content-Disposition
+                    const safeFileName = encodeURIComponent(fileName).replace(/%20/g, ' ');
+                    return reply
+                        .header("Content-Type", "application/octet-stream")
+                        .header("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`)
+                        .header("Content-Length", stats.size)
+                        .send(stream);
+                }
+
+                // Try absolute path if relative didn't work
+                const absolutePath = path.resolve(uploadsDir, fileName);
+                console.log(`[Updates] Trying absolute path: ${absolutePath}`);
+
+                if (fs.existsSync(absolutePath)) {
+                    const stats = fs.statSync(absolutePath);
+                    console.log(`[Updates] File found at absolute path, size: ${stats.size} bytes`);
+
+                    const stream = fs.createReadStream(absolutePath);
+                    // Use ASCII-safe filename for Content-Disposition
+                    return reply
+                        .header("Content-Type", "application/octet-stream")
+                        .header("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`)
+                        .header("Content-Length", stats.size)
+                        .send(stream);
+                }
+
+                console.log(`[Updates] File not found at any location`);
+                return reply.code(404).send({
+                    error: "File not found",
+                    details: `Looked for: ${filePath} and ${absolutePath}`
+                });
             } catch (error) {
                 console.error("[Updates] Download error:", error);
-                return reply.code(500).send({ error: "Internal server error" });
+                return reply.code(500).send({
+                    error: "Internal server error",
+                    details: error instanceof Error ? error.message : "Unknown error"
+                });
             }
         }
     );
@@ -297,6 +568,63 @@ export default async function updateRoutes(fastify: FastifyInstance) {
             } catch (error) {
                 console.error("[Updates] Delete version error:", error);
                 return reply.code(500).send({ error: "Internal server error" });
+            }
+        }
+    );
+
+    /**
+     * Upload update file
+     * POST /api/updates/upload
+     * Accepts multipart form data with file
+     */
+    fastify.post(
+        "/upload",
+        async (
+            request: FastifyRequest,
+            reply: FastifyReply
+        ) => {
+            try {
+                // Get multipart data
+                const data = await request.file();
+
+                if (!data) {
+                    return reply.code(400).send({ error: "No file uploaded" });
+                }
+
+                const fileName = data.filename;
+                const uploadsDir = process.env.UPLOADS_DIR || "./uploads/releases";
+
+                // Ensure directory exists
+                if (!fs.existsSync(uploadsDir)) {
+                    fs.mkdirSync(uploadsDir, { recursive: true });
+                }
+
+                const filePath = path.join(uploadsDir, fileName);
+
+                // Save file
+                const fileBuffer = await data.toBuffer();
+                fs.writeFileSync(filePath, fileBuffer);
+
+                // Calculate file size
+                const fileSize = fileBuffer.length;
+
+                // Calculate SHA512 checksum
+                const crypto = await import("crypto");
+                const checksum = crypto.createHash("sha512").update(fileBuffer).digest("base64");
+
+                console.log(`[Updates] File uploaded: ${fileName} (${(fileSize / 1024 / 1024).toFixed(2)} MB)`);
+
+                return reply.send({
+                    success: true,
+                    message: "تم رفع الملف بنجاح",
+                    fileName,
+                    fileSize,
+                    checksum,
+                    filePath: fileName, // Only return filename, not full path
+                });
+            } catch (error) {
+                console.error("[Updates] Upload error:", error);
+                return reply.code(500).send({ error: "فشل رفع الملف" });
             }
         }
     );

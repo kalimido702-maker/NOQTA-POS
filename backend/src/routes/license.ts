@@ -125,15 +125,6 @@ export default async function licenseRoutes(fastify: FastifyInstance) {
           });
         }
 
-        // Check if already activated on another device
-        if (license.device_id && license.device_id !== body.deviceId) {
-          return reply.code(409).send({
-            error: "Conflict",
-            message: "License already activated on another device",
-            activatedDeviceId: license.device_id,
-          });
-        }
-
         // Check if expired
         if (license.expires_at && new Date() > new Date(license.expires_at)) {
           return reply.code(403).send({
@@ -143,21 +134,71 @@ export default async function licenseRoutes(fastify: FastifyInstance) {
           });
         }
 
-        // Activate license
+        // Check if this device is already activated for this license
+        const existingDevice = await query<{ id: string; is_active: boolean }>(
+          "SELECT id, is_active FROM license_devices WHERE license_id = ? AND device_id = ? LIMIT 1",
+          [license.id, body.deviceId]
+        );
+
         const now = new Date();
         const gracePeriodEnds = new Date(now);
         gracePeriodEnds.setDate(
           gracePeriodEnds.getDate() + env.LICENSE_GRACE_PERIOD_DAYS
         );
 
+        if (existingDevice.length > 0) {
+          // Device already registered, update last_verified_at
+          await query(
+            `UPDATE license_devices 
+             SET last_verified_at = ?, is_active = TRUE, app_version = ?, hostname = ?, platform = ?, updated_at = NOW()
+             WHERE id = ?`,
+            [now, body.appVersion || null, body.hostname || null, body.platform || null, existingDevice[0].id]
+          );
+        } else {
+          // Check max_devices limit
+          const activeDevicesCount = await query<{ count: number }>(
+            "SELECT COUNT(*) as count FROM license_devices WHERE license_id = ? AND is_active = TRUE",
+            [license.id]
+          );
+
+          const maxDevices = license.max_devices || 1;
+          if (activeDevicesCount[0].count >= maxDevices) {
+            return reply.code(409).send({
+              error: "Conflict",
+              message: `Maximum devices limit reached (${maxDevices}). Please deactivate another device first.`,
+              maxDevices: maxDevices,
+              activeDevices: activeDevicesCount[0].count,
+            });
+          }
+
+          // Register new device
+          const deviceRecordId = crypto.randomUUID();
+          await query(
+            `INSERT INTO license_devices (id, license_id, device_id, device_name, hostname, platform, app_version, activated_at, last_verified_at, is_active)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, TRUE)`,
+            [
+              deviceRecordId,
+              license.id,
+              body.deviceId,
+              body.customerName || null,
+              body.hostname || null,
+              body.platform || null,
+              body.appVersion || null,
+              now,
+              now,
+            ]
+          );
+        }
+
+        // Update license last_verified_at (keep device_id for backward compatibility with first device)
         await query(
           `UPDATE licenses 
-         SET device_id = ?, 
-             activated_at = ?, 
-             last_verified_at = ?,
-             grace_period_ends_at = ?,
-             updated_at = NOW()
-         WHERE license_key = ?`,
+           SET device_id = COALESCE(device_id, ?), 
+               activated_at = COALESCE(activated_at, ?), 
+               last_verified_at = ?,
+               grace_period_ends_at = ?,
+               updated_at = NOW()
+           WHERE license_key = ?`,
           [body.deviceId, now, now, gracePeriodEnds, body.licenseKey]
         );
 
@@ -196,6 +237,41 @@ export default async function licenseRoutes(fastify: FastifyInstance) {
           }
         }
 
+        // Get package features if package is linked
+        let packageFeatures: string[] = [];
+        let packageInfo: { name: string; name_ar: string; max_products: number; max_users: number; max_branches: number; max_whatsapp_accounts: number } | null = null;
+        if ((license as any).package_id) {
+          try {
+            const packages = await query<{
+              name: string;
+              name_ar: string;
+              features: string;
+              max_products: number;
+              max_users: number;
+              max_branches: number;
+              max_whatsapp_accounts: number;
+            }>(
+              "SELECT name, name_ar, features, max_products, max_users, max_branches, max_whatsapp_accounts FROM packages WHERE id = ? AND is_active = TRUE LIMIT 1",
+              [(license as any).package_id]
+            );
+            if (packages.length > 0) {
+              const pkg = packages[0];
+              packageFeatures = typeof pkg.features === "string" ? JSON.parse(pkg.features) : pkg.features;
+              packageInfo = {
+                name: pkg.name,
+                name_ar: pkg.name_ar,
+                max_products: pkg.max_products,
+                max_users: pkg.max_users,
+                max_branches: pkg.max_branches,
+                max_whatsapp_accounts: pkg.max_whatsapp_accounts,
+              };
+            }
+          } catch (e) {
+            // Ignore if packages table doesn't exist or features invalid
+            console.error("[License] Failed to get package features:", e);
+          }
+        }
+
         return reply.send({
           success: true,
           message: "License activated successfully",
@@ -213,6 +289,9 @@ export default async function licenseRoutes(fastify: FastifyInstance) {
           enableSync: license.enable_sync ?? true,
           enableOfflineMode: license.enable_offline_mode ?? false,
           autoUpdate: license.auto_update ?? true,
+          // Package info and features
+          package: packageInfo,
+          features: packageFeatures.length > 0 ? packageFeatures : null, // null means all features enabled (backward compatibility)
         });
       } catch (error) {
         if (error instanceof z.ZodError) {
@@ -322,6 +401,25 @@ export default async function licenseRoutes(fastify: FastifyInstance) {
           }
         }
 
+        // Get package features if package is linked
+        let packageFeatures: string[] | null = null;
+        if ((license as any).package_id) {
+          try {
+            const packages = await query<{ features: string }>(
+              "SELECT features FROM packages WHERE id = ? AND is_active = TRUE LIMIT 1",
+              [(license as any).package_id]
+            );
+            if (packages.length > 0 && packages[0].features) {
+              packageFeatures = typeof packages[0].features === "string"
+                ? JSON.parse(packages[0].features)
+                : packages[0].features;
+            }
+          } catch (e) {
+            // Ignore if packages table doesn't exist or features invalid
+            console.error("[License] Failed to get package features:", e);
+          }
+        }
+
         return reply.send({
           valid: true,
           success: true,
@@ -343,6 +441,8 @@ export default async function licenseRoutes(fastify: FastifyInstance) {
           enableSync: license.enable_sync ?? true,
           enableOfflineMode: license.enable_offline_mode ?? false,
           autoUpdate: license.auto_update ?? true,
+          // Package features (null = all features enabled)
+          features: packageFeatures,
         });
       } catch (error) {
         if (error instanceof z.ZodError) {
@@ -377,32 +477,61 @@ export default async function licenseRoutes(fastify: FastifyInstance) {
 
         // Get license
         const licenses = await query<License>(
-          "SELECT * FROM licenses WHERE license_key = ? AND device_id = ? LIMIT 1",
-          [body.licenseKey, body.deviceId]
+          "SELECT * FROM licenses WHERE license_key = ? LIMIT 1",
+          [body.licenseKey]
         );
 
         if (licenses.length === 0) {
           return reply.code(404).send({
             error: "Not Found",
-            message: "License not found or not activated on this device",
+            message: "License not found",
           });
         }
 
-        // Deactivate
-        await query(
-          "UPDATE licenses SET device_id = NULL, grace_period_ends_at = NULL WHERE license_key = ?",
-          [body.licenseKey]
+        const license = licenses[0];
+
+        // Check if device is registered for this license
+        const deviceRecord = await query<{ id: string }>(
+          "SELECT id FROM license_devices WHERE license_id = ? AND device_id = ? LIMIT 1",
+          [license.id, body.deviceId]
         );
+
+        if (deviceRecord.length === 0) {
+          return reply.code(404).send({
+            error: "Not Found",
+            message: "Device not activated on this license",
+          });
+        }
+
+        // Deactivate device from license_devices table
+        await query(
+          "UPDATE license_devices SET is_active = FALSE, updated_at = NOW() WHERE license_id = ? AND device_id = ?",
+          [license.id, body.deviceId]
+        );
+
+        // If this was the primary device (stored in licenses.device_id), clear it
+        if (license.device_id === body.deviceId) {
+          // Try to get another active device to set as primary
+          const otherDevice = await query<{ device_id: string }>(
+            "SELECT device_id FROM license_devices WHERE license_id = ? AND is_active = TRUE LIMIT 1",
+            [license.id]
+          );
+
+          await query(
+            "UPDATE licenses SET device_id = ?, updated_at = NOW() WHERE id = ?",
+            [otherDevice.length > 0 ? otherDevice[0].device_id : null, license.id]
+          );
+        }
 
         // Send alert
         await AlertService.sendLicenseAlert(
-          licenses[0].client_id,
+          license.client_id,
           `License ${body.licenseKey} deactivated from device ${body.deviceId}`
         );
 
         return reply.send({
           success: true,
-          message: "License deactivated successfully",
+          message: "Device deactivated successfully",
         });
       } catch (error) {
         if (error instanceof z.ZodError) {

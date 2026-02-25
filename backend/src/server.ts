@@ -3,6 +3,7 @@ import fastifyJwt from "@fastify/jwt";
 import fastifyCors from "@fastify/cors";
 import fastifyRateLimit from "@fastify/rate-limit";
 import fastifyWebsocket from "@fastify/websocket";
+import fastifyMultipart from "@fastify/multipart";
 import { env } from "./config/env.js";
 import { jwtConfig } from "./config/jwt.js";
 import logger from "./config/logger.js";
@@ -32,6 +33,7 @@ import adminRoutes from "./routes/admin.js";
 import adminClientsRoutes from "./routes/admin/clients.js";
 import adminLicensesRoutes from "./routes/admin/licenses.js";
 import adminBranchesRoutes from "./routes/admin/branches.js";
+import adminPackagesRoutes from "./routes/admin/packages.js";
 import updateRoutes from "./routes/updates.js";
 
 const fastify = Fastify({
@@ -54,6 +56,12 @@ async function registerPlugins() {
   await fastify.register(fastifyCors, {
     origin: env.CORS_ORIGIN === "*" ? true : env.CORS_ORIGIN.split(","),
     credentials: true,
+    methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization", "X-Requested-With", "Accept", "Origin"],
+    exposedHeaders: ["Content-Range", "X-Content-Range"],
+    preflight: true,
+    preflightContinue: false,
+    optionsSuccessStatus: 204,
   });
 
   // Rate Limiting (except for sync endpoints)
@@ -64,6 +72,13 @@ async function registerPlugins() {
     allowList: (req) => {
       // Skip rate limiting for sync endpoints
       return req.url?.startsWith(`${env.API_PREFIX}/sync`) || false;
+    },
+  });
+
+  // Multipart (for file uploads, max 500MB for app updates)
+  await fastify.register(fastifyMultipart, {
+    limits: {
+      fileSize: 500 * 1024 * 1024, // 500MB max file size
     },
   });
 
@@ -140,9 +155,11 @@ async function registerRoutes() {
   await fastify.register(adminClientsRoutes, { prefix: `${env.API_PREFIX}/admin/clients` });
   await fastify.register(adminLicensesRoutes, { prefix: `${env.API_PREFIX}/admin/licenses` });
   await fastify.register(adminBranchesRoutes, { prefix: `${env.API_PREFIX}/admin/branches` });
+  await fastify.register(adminPackagesRoutes, { prefix: `${env.API_PREFIX}/admin/packages` });
 
-  // App Updates routes
+  // App Updates routes - register under both /api/updates and /api/admin/updates
   await fastify.register(updateRoutes, { prefix: `${env.API_PREFIX}/updates` });
+  await fastify.register(updateRoutes, { prefix: `${env.API_PREFIX}/admin/updates` });
 
   logger.info("✅ All routes registered successfully");
 }

@@ -41,8 +41,10 @@ export class RoleSeeder extends BaseSeeder {
           depositSources: ["view", "create", "update"],
           deposits: ["view", "create"],
           expenseCategories: ["view", "create", "update"],
-          expenses: ["view", "create"],
+          expenses: ["view", "create", "edit", "delete"],
           employeeAdvances: ["view", "create", "approve"],
+          warehouses: ["view", "create", "edit", "delete"],
+          transactions: ["view"],
         },
       },
       {

@@ -20,7 +20,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { Search, RotateCcw, FileText } from "lucide-react";
+import { Search, RotateCcw, FileText, Calendar } from "lucide-react";
 import {
   db,
   Invoice,
@@ -48,6 +48,10 @@ const SalesReturns = () => {
     "cash" | "credit" | "balance"
   >("cash");
   const [customerBalance, setCustomerBalance] = useState<number | null>(null);
+  // Search filters for returns list
+  const [returnsSearchQuery, setReturnsSearchQuery] = useState("");
+  const [dateFrom, setDateFrom] = useState("");
+  const [dateTo, setDateTo] = useState("");
 
   useEffect(() => {
     loadData();
@@ -72,7 +76,24 @@ const SalesReturns = () => {
   };
 
   const handleSelectInvoice = async (invoice: Invoice) => {
+    // منع استرجاع فواتير التقسيط
+    if (invoice.paymentType === "installment") {
+      toast.error("لا يمكن استرجاع فواتير التقسيط");
+      return;
+    }
+
     setSelectedInvoice(invoice);
+
+    // تعيين طريقة الاسترجاع تلقائياً بناءً على نوع الدفع الأصلي
+    // الفاتورة النقدية → استرجاع نقدي
+    // الفاتورة الآجلة → إضافة للرصيد
+    // الفاتورة بالتحويل/الكارت → استرجاع نقدي (سيتم التحويل يدوياً)
+    if (invoice.paymentType === "credit") {
+      setRefundMethod("credit");
+    } else {
+      setRefundMethod("cash");
+    }
+
     // تحويل عناصر الفاتورة لعناصر مرتجع
     const items: SalesReturnItem[] = invoice.items.map((item) => ({
       productId: item.productId,
@@ -220,19 +241,34 @@ const SalesReturns = () => {
       }
 
       // تحديث الوردية - خصم قيمة المرتجع
-      if (currentShift) {
+      // ملاحظة: لا نخصم من الوردية إذا كانت الفاتورة آجلة لأن العميل لم يدفع أصلاً
+      if (currentShift && selectedInvoice.paymentType !== "credit") {
         const updatedShift: Shift = {
           ...currentShift,
           sales: {
             ...currentShift.sales,
             returns: currentShift.sales.returns + total,
             totalAmount: currentShift.sales.totalAmount - total,
+            // خصم من طريقة الدفع المناسبة
+            cashSales: refundMethod === "cash"
+              ? Math.max(0, (currentShift.sales.cashSales || 0) - total)
+              : currentShift.sales.cashSales,
+          },
+        };
+        await db.update("shifts", updatedShift);
+      } else if (currentShift && selectedInvoice.paymentType === "credit") {
+        // للفواتير الآجلة نسجل المرتجع فقط بدون خصم من النقدية
+        const updatedShift: Shift = {
+          ...currentShift,
+          sales: {
+            ...currentShift.sales,
+            returns: currentShift.sales.returns + total,
           },
         };
         await db.update("shifts", updatedShift);
       }
 
-      // معالجة طريقة الاسترجاع
+      // معالجة طريقة الاسترجاع وتحديث رصيد العميل
       if (selectedInvoice.customerId) {
         const customer = await db.get<Customer>(
           "customers",
@@ -240,27 +276,44 @@ const SalesReturns = () => {
         );
 
         if (customer) {
-          if (refundMethod === "credit") {
-            // إضافة المبلغ إلى رصيد العميل
+          if (selectedInvoice.paymentType === "credit") {
+            // للفواتير الآجلة: خصم قيمة المرتجع من مديونية العميل
+            // لأن العميل لم يسدد أصلاً، فبنقلل المبلغ المستحق عليه
+            customer.currentBalance -= total;
+            await db.update("customers", customer);
+
+            // تحديث المبلغ المتبقي في الفاتورة الأصلية
+            const invoiceToUpdate = await db.get<Invoice>(
+              "invoices",
+              selectedInvoice.id
+            );
+            if (invoiceToUpdate) {
+              const newTotal = Math.max(0, (invoiceToUpdate.total || 0) - total);
+              const newRemaining = Math.max(0, (invoiceToUpdate.remainingAmount || invoiceToUpdate.total || 0) - total);
+              invoiceToUpdate.total = newTotal;
+              invoiceToUpdate.remainingAmount = newRemaining;
+              if (newRemaining <= 0) {
+                invoiceToUpdate.paymentStatus = "paid";
+              }
+              await db.update("invoices", invoiceToUpdate);
+            }
+
+            toast.success(
+              `تم خصم ${formatCurrency(total)} من مديونية العميل (المديونية الجديدة: ${formatCurrency(customer.currentBalance)})`
+            );
+          } else if (refundMethod === "credit") {
+            // للفواتير النقدية: إضافة المبلغ لرصيد العميل
             customer.currentBalance += total;
             await db.update("customers", customer);
             toast.success(
-              `تم إضافة ${formatCurrency(
-                total
-              )} إلى رصيد العميل (الرصيد الجديد: ${formatCurrency(
-                customer.currentBalance
-              )})`
+              `تم إضافة ${formatCurrency(total)} إلى رصيد العميل (الرصيد الجديد: ${formatCurrency(customer.currentBalance)})`
             );
           } else if (refundMethod === "balance") {
             // خصم المبلغ من رصيد العميل
             customer.currentBalance -= total;
             await db.update("customers", customer);
             toast.success(
-              `تم خصم ${formatCurrency(
-                total
-              )} من رصيد العميل (الرصيد المتبقي: ${formatCurrency(
-                customer.currentBalance
-              )})`
+              `تم خصم ${formatCurrency(total)} من رصيد العميل (الرصيد المتبقي: ${formatCurrency(customer.currentBalance)})`
             );
           }
         }
@@ -321,52 +374,101 @@ const SalesReturns = () => {
           <div className="flex items-center justify-between mb-6">
             <div className="flex items-center gap-3">
               <RotateCcw className="h-8 w-8 text-primary" />
-              <h1 className="text-3xl font-bold">مرتجع المبيعات</h1>
+              <h1 className="text-3xl font-bold">سجل المرتجعات</h1>
             </div>
-            {can("returns", "create") && (
-              <Button onClick={() => setIsCreateDialogOpen(true)} size="lg">
-                إنشاء مرتجع جديد
-              </Button>
-            )}
+            <p className="text-sm text-muted-foreground">
+              لإنشاء مرتجع جديد، انتقل إلى سجل الفواتير واضغط على زر "مرتجع"
+            </p>
           </div>
-
-          {/* Info Card */}
-          <Card className="p-4 mb-6 bg-blue-50 dark:bg-blue-950 border-blue-200">
-            <div className="flex items-start gap-3">
-              <div className="bg-blue-500 text-white p-2 rounded-lg">
-                <FileText className="h-5 w-5" />
-              </div>
-              <div className="flex-1">
-                <h3 className="font-bold text-blue-900 dark:text-blue-100 mb-2">
-                  طرق استرجاع المبالغ
-                </h3>
-                <ul className="text-sm text-blue-800 dark:text-blue-200 space-y-1">
-                  <li>
-                    💵 <strong>نقداً:</strong> إرجاع المبلغ نقداً للعميل فوراً
-                  </li>
-                  <li>
-                    💳 <strong>رصيد للعميل:</strong> إضافة المبلغ إلى رصيد
-                    العميل للاستخدام في مشتريات قادمة
-                  </li>
-                  <li>
-                    📉 <strong>خصم من رصيد العميل:</strong> خصم المبلغ من رصيد
-                    العميل الحالي (في حالة إرجاع منتجات اشتراها بالرصيد)
-                  </li>
-                </ul>
-              </div>
-            </div>
-          </Card>
 
           {/* قائمة المرتجعات */}
           <Card className="p-6">
             <h2 className="text-xl font-bold mb-4">سجل المرتجعات</h2>
-            <div className="space-y-4">
-              {salesReturns.length === 0 ? (
-                <div className="text-center py-8 text-muted-foreground">
-                  لا توجد مرتجعات حتى الآن
+
+            {/* فلاتر البحث */}
+            <div className="flex flex-wrap gap-4 mb-4">
+              <div className="flex-1 min-w-[200px]">
+                <div className="relative">
+                  <Search className="absolute right-3 top-3 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    placeholder="بحث بالمنتج أو رقم المرتجع أو العميل..."
+                    value={returnsSearchQuery}
+                    onChange={(e) => setReturnsSearchQuery(e.target.value)}
+                    className="pr-10"
+                  />
                 </div>
-              ) : (
-                salesReturns.map((returnDoc) => (
+              </div>
+              <div className="flex items-center gap-2">
+                <Calendar className="h-4 w-4 text-muted-foreground" />
+                <span className="text-sm text-muted-foreground">من:</span>
+                <Input
+                  type="date"
+                  value={dateFrom}
+                  onChange={(e) => setDateFrom(e.target.value)}
+                  className="w-40"
+                />
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-sm text-muted-foreground">إلى:</span>
+                <Input
+                  type="date"
+                  value={dateTo}
+                  onChange={(e) => setDateTo(e.target.value)}
+                  className="w-40"
+                />
+              </div>
+              {(returnsSearchQuery || dateFrom || dateTo) && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setReturnsSearchQuery("");
+                    setDateFrom("");
+                    setDateTo("");
+                  }}
+                >
+                  مسح الفلاتر
+                </Button>
+              )}
+            </div>
+
+            <div className="space-y-4">
+              {(() => {
+                // Filter returns based on search and date
+                const filteredReturns = salesReturns.filter((returnDoc) => {
+                  // Text search: search in products, return ID, customer name
+                  const searchLower = returnsSearchQuery.toLowerCase();
+                  const matchesSearch = !returnsSearchQuery ||
+                    returnDoc.id.toLowerCase().includes(searchLower) ||
+                    returnDoc.customerName?.toLowerCase().includes(searchLower) ||
+                    returnDoc.items.some((item) =>
+                      item.productName.toLowerCase().includes(searchLower)
+                    );
+
+                  // Date filter
+                  const returnDate = new Date(returnDoc.createdAt);
+                  const fromDate = dateFrom ? new Date(dateFrom) : null;
+                  const toDate = dateTo ? new Date(dateTo + "T23:59:59") : null;
+
+                  const matchesDate =
+                    (!fromDate || returnDate >= fromDate) &&
+                    (!toDate || returnDate <= toDate);
+
+                  return matchesSearch && matchesDate;
+                });
+
+                if (filteredReturns.length === 0) {
+                  return (
+                    <div className="text-center py-8 text-muted-foreground">
+                      {salesReturns.length === 0
+                        ? "لا توجد مرتجعات حتى الآن"
+                        : "لا توجد نتائج مطابقة للبحث"
+                      }
+                    </div>
+                  );
+                }
+
+                return filteredReturns.map((returnDoc) => (
                   <Card key={returnDoc.id} className="p-4">
                     <div className="flex justify-between items-start">
                       <div>
@@ -374,19 +476,18 @@ const SalesReturns = () => {
                           <FileText className="h-4 w-4" />
                           <span className="font-bold">{returnDoc.id}</span>
                           <span
-                            className={`px-2 py-1 rounded text-xs ${
-                              returnDoc.refundStatus === "completed"
-                                ? "bg-green-100 text-green-800"
-                                : returnDoc.refundStatus === "pending"
+                            className={`px-2 py-1 rounded text-xs ${returnDoc.refundStatus === "completed"
+                              ? "bg-green-100 text-green-800"
+                              : returnDoc.refundStatus === "pending"
                                 ? "bg-yellow-100 text-yellow-800"
                                 : "bg-red-100 text-red-800"
-                            }`}
+                              }`}
                           >
                             {returnDoc.refundStatus === "completed"
                               ? "مكتمل"
                               : returnDoc.refundStatus === "pending"
-                              ? "قيد الانتظار"
-                              : "مرفوض"}
+                                ? "قيد الانتظار"
+                                : "مرفوض"}
                           </span>
                         </div>
                         <p className="text-sm text-muted-foreground">
@@ -412,8 +513,8 @@ const SalesReturns = () => {
                       </div>
                     </div>
                   </Card>
-                ))
-              )}
+                ));
+              })()}
             </div>
           </Card>
 
@@ -459,13 +560,12 @@ const SalesReturns = () => {
                         return (
                           <Card
                             key={invoice.id}
-                            className={`p-3 cursor-pointer hover:bg-muted transition-colors ${
-                              fullyReturned
-                                ? "bg-red-50 dark:bg-red-950/20 border-red-200"
-                                : hasReturns
+                            className={`p-3 cursor-pointer hover:bg-muted transition-colors ${fullyReturned
+                              ? "bg-red-50 dark:bg-red-950/20 border-red-200"
+                              : hasReturns
                                 ? "bg-yellow-50 dark:bg-yellow-950/20 border-yellow-200"
                                 : ""
-                            }`}
+                              }`}
                             onClick={() => handleSelectInvoice(invoice)}
                           >
                             <div className="flex justify-between items-center">
@@ -502,8 +602,8 @@ const SalesReturns = () => {
                                   {invoice.paymentStatus === "paid"
                                     ? "مدفوعة"
                                     : invoice.paymentStatus === "partial"
-                                    ? "مدفوعة جزئياً"
-                                    : "غير مدفوعة"}
+                                      ? "مدفوعة جزئياً"
+                                      : "غير مدفوعة"}
                                 </p>
                               </div>
                             </div>
@@ -627,8 +727,9 @@ const SalesReturns = () => {
                   <div>
                     <Label>طريقة الاسترجاع</Label>
                     <select
-                      className="w-full mt-2 p-2 border rounded-md"
+                      className="w-full mt-2 p-2 border rounded-md disabled:bg-gray-100 disabled:cursor-not-allowed"
                       value={refundMethod}
+                      disabled={selectedInvoice?.paymentType === "credit"}
                       onChange={(e) =>
                         setRefundMethod(
                           e.target.value as "cash" | "credit" | "balance"
@@ -645,6 +746,11 @@ const SalesReturns = () => {
                         خصم من رصيد العميل - خصم المبلغ من رصيد العميل الحالي
                       </option>
                     </select>
+                    {selectedInvoice?.paymentType === "credit" && (
+                      <p className="text-xs text-amber-600 mt-1">
+                        ⚠️ الفاتورة آجلة - سيتم إضافة المبلغ لرصيد العميل تلقائياً
+                      </p>
+                    )}
                     {refundMethod === "credit" && (
                       <p className="text-xs text-blue-600 mt-1">
                         💡 سيتم إضافة المبلغ إلى رصيد العميل ليستخدمه في مشتريات
@@ -692,17 +798,17 @@ const SalesReturns = () => {
                                       (sum, item) => sum + item.total,
                                       0
                                     ) >=
-                                  0
+                                    0
                                     ? "text-green-600"
                                     : "text-red-600 font-bold"
                                 }
                               >
                                 {formatCurrency(
                                   customerBalance -
-                                    returnItems.reduce(
-                                      (sum, item) => sum + item.total,
-                                      0
-                                    )
+                                  returnItems.reduce(
+                                    (sum, item) => sum + item.total,
+                                    0
+                                  )
                                 )}
                               </span>
                             </p>
@@ -714,10 +820,10 @@ const SalesReturns = () => {
                               <span className="text-green-600 font-bold">
                                 {formatCurrency(
                                   customerBalance +
-                                    returnItems.reduce(
-                                      (sum, item) => sum + item.total,
-                                      0
-                                    )
+                                  returnItems.reduce(
+                                    (sum, item) => sum + item.total,
+                                    0
+                                  )
                                 )}
                               </span>
                             </p>

@@ -307,19 +307,40 @@ export const CustomerDetailsDialog = ({
                                                                 المنتجات ({invoice.items?.length || 0})
                                                             </h4>
                                                             <div className="space-y-1">
-                                                                {invoice.items?.map((item, idx) => (
-                                                                    <div
-                                                                        key={idx}
-                                                                        className="flex justify-between text-sm bg-white p-2 rounded"
-                                                                    >
-                                                                        <span>
-                                                                            {item.productName} x {item.quantity}
-                                                                        </span>
-                                                                        <span className="font-semibold">
-                                                                            {item.total?.toFixed(2)} {currency}
-                                                                        </span>
-                                                                    </div>
-                                                                ))}
+                                                                {invoice.items?.map((item, idx) => {
+                                                                    const returnedQty = (item as any).returnedQuantity || 0;
+                                                                    const isPartiallyReturned = returnedQty > 0 && returnedQty < item.quantity;
+                                                                    const isFullyReturned = returnedQty >= item.quantity;
+
+                                                                    return (
+                                                                        <div
+                                                                            key={idx}
+                                                                            className={`flex justify-between items-center text-sm p-2 rounded ${isFullyReturned
+                                                                                    ? 'bg-red-50 line-through opacity-60'
+                                                                                    : isPartiallyReturned
+                                                                                        ? 'bg-yellow-50'
+                                                                                        : 'bg-white'
+                                                                                }`}
+                                                                        >
+                                                                            <div className="flex-1">
+                                                                                <span>{item.productName}</span>
+                                                                                {returnedQty > 0 && (
+                                                                                    <span className="text-red-500 text-xs mr-2">
+                                                                                        (مرتجع: {returnedQty})
+                                                                                    </span>
+                                                                                )}
+                                                                            </div>
+                                                                            <div className="text-left flex items-center gap-3">
+                                                                                <span className="text-muted-foreground text-xs">
+                                                                                    {item.quantity} × {item.price?.toFixed(2)}
+                                                                                </span>
+                                                                                <span className="font-semibold min-w-[80px]">
+                                                                                    {item.total?.toFixed(2)} {currency}
+                                                                                </span>
+                                                                            </div>
+                                                                        </div>
+                                                                    );
+                                                                })}
                                                             </div>
                                                         </div>
 

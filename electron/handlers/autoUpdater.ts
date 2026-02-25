@@ -13,6 +13,9 @@ autoUpdater.logger = console;
 autoUpdater.autoDownload = true;
 autoUpdater.autoInstallOnAppQuit = true;
 
+// Disable differential download to avoid blockmap errors and temp file path issues
+autoUpdater.disableDifferentialDownload = true;
+
 let mainWindow: BrowserWindow | null = null;
 
 /**
@@ -28,18 +31,20 @@ export function initAutoUpdater(window: BrowserWindow, backendUrl?: string) {
     }
 
     // Get backend URL from parameter or environment
-    const updateServerUrl = backendUrl || process.env.UPDATE_SERVER_URL || "https://api.masrpos.com";
+    const updateServerUrl = backendUrl || process.env.UPDATE_SERVER_URL || "https://pos.api.zimflo.com";
 
     // Configure update feed URL - Backend API (generic provider)
+    // The backend serves /api/updates/latest.yml which auto-detects platform from User-Agent
     autoUpdater.setFeedURL({
         provider: "generic",
-        url: `${updateServerUrl}/api/updates/latest`,
+        url: `${updateServerUrl}/api/updates`,
         useMultipleRangeRequest: false,
     });
 
-    console.log(`[AutoUpdater] Configured with server: ${updateServerUrl}`);
+    console.log(`[AutoUpdater] Configured with server: ${updateServerUrl}/api/updates`);
 
     setupEventHandlers();
+
 
     // Check for updates after app is ready
     setTimeout(() => {

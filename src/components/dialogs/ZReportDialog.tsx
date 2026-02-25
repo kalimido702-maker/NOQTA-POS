@@ -104,6 +104,9 @@ export function ZReportDialog({
         expectedCash: cashSummary.expectedCash,
         expensesList: cashSummary.expensesList,
         paymentMethodSales: sales.paymentMethodBreakdown,
+        creditPaymentsCash: cashSummary.creditPaymentsCash || 0,
+        creditPaymentsBreakdown: sales.creditPaymentsBreakdown,
+        totalCreditPayments: sales.totalCreditPayments,
       });
     } catch (error) {
       console.error("Error loading Z report:", error);
@@ -250,6 +253,69 @@ export function ZReportDialog({
               </CardContent>
             </Card>
 
+            {/* تسديدات المديونيات */}
+            {cashSummary.totalCreditPayments > 0 && (
+              <Card className="border-blue-200 bg-blue-50/50 dark:bg-blue-950/20">
+                <CardHeader>
+                  <CardTitle className="text-lg text-blue-700 dark:text-blue-300">
+                    💰 تسديدات المديونيات
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-2">
+                  <div className="flex justify-between font-bold text-blue-600">
+                    <span>إجمالي التسديدات:</span>
+                    <span>{formatCurrency(cashSummary.totalCreditPayments)}</span>
+                  </div>
+                  <Separator />
+                  {cashSummary.creditPaymentsBreakdown &&
+                    Object.entries(cashSummary.creditPaymentsBreakdown).map(
+                      ([methodId, data]: [string, any]) =>
+                        data.amount > 0 && (
+                          <div key={methodId} className="flex justify-between text-sm">
+                            <span>• {data.name}:</span>
+                            <span className="font-medium text-green-600">
+                              +{formatCurrency(data.amount)}
+                            </span>
+                          </div>
+                        )
+                    )}
+                </CardContent>
+              </Card>
+            )}
+
+            {/* المرتجعات */}
+            {(cashSummary.returns > 0 || cashSummary.cashReturns > 0 || cashSummary.creditReturns > 0) && (
+              <Card className="border-orange-200 bg-orange-50/50 dark:bg-orange-950/20">
+                <CardHeader>
+                  <CardTitle className="text-lg text-orange-700 dark:text-orange-300">
+                    🔄 المرتجعات
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-2">
+                  <div className="flex justify-between font-bold text-red-600">
+                    <span>إجمالي المرتجعات:</span>
+                    <span>-{formatCurrency(cashSummary.returns || 0)}</span>
+                  </div>
+                  {cashSummary.cashReturns > 0 && (
+                    <div className="flex justify-between text-sm">
+                      <span>• مرتجعات نقدية (تخصم من النقدية):</span>
+                      <span className="font-medium text-red-600">
+                        -{formatCurrency(cashSummary.cashReturns)}
+                      </span>
+                    </div>
+                  )}
+                  {cashSummary.creditReturns > 0 && (
+                    <div className="flex justify-between text-sm">
+                      <span>• مرتجعات آجل (لا تخصم من النقدية):</span>
+                      <span className="font-medium text-gray-500">
+                        {formatCurrency(cashSummary.creditReturns)}
+                      </span>
+                    </div>
+                  )}
+                </CardContent>
+              </Card>
+            )}
+
             {/* الحركات النقدية */}
             <Card>
               <CardHeader>
@@ -268,6 +334,15 @@ export function ZReportDialog({
                     -{formatCurrency(cashSummary.cashOut)}
                   </span>
                 </div>
+                {/* تسديدات الآجل النقدية */}
+                {cashSummary.creditPaymentsCash > 0 && (
+                  <div className="flex justify-between">
+                    <span>تسديدات آجل نقدية:</span>
+                    <span className="font-bold text-green-600">
+                      +{formatCurrency(cashSummary.creditPaymentsCash)}
+                    </span>
+                  </div>
+                )}
                 <Separator />
                 <div className="flex justify-between">
                   <span>المصروفات:</span>
@@ -339,13 +414,12 @@ export function ZReportDialog({
                 <div className="flex justify-between text-xl">
                   <span className="font-bold">الفرق:</span>
                   <span
-                    className={`font-bold ${
-                      difference > 0
-                        ? "text-green-600"
-                        : difference < 0
+                    className={`font-bold ${difference > 0
+                      ? "text-green-600"
+                      : difference < 0
                         ? "text-red-600"
                         : ""
-                    }`}
+                      }`}
                   >
                     {difference > 0 ? "+" : ""}
                     {formatCurrency(difference)}

@@ -66,7 +66,25 @@ export type Permission =
   | "promotions.create"
   | "promotions.view"
   | "promotions.edit"
-  | "promotions.delete";
+  | "promotions.delete"
+
+  // صلاحيات المخازن
+  | "warehouses.create"
+  | "warehouses.view"
+  | "warehouses.edit"
+  | "warehouses.delete"
+
+  // صلاحيات المشتريات
+  | "purchases.create"
+  | "purchases.view"
+  | "purchases.edit"
+  | "purchases.delete"
+
+  // صلاحيات المعاملات المالية
+  | "transactions.view"
+  | "transactions.create"
+  | "transactions.edit"
+  | "transactions.delete";
 
 export type Role =
   | "admin"
@@ -145,6 +163,24 @@ export const rolePermissions: Record<Role, Permission[]> = {
     "promotions.view",
     "promotions.edit",
     "promotions.delete",
+
+    // المخازن
+    "warehouses.create",
+    "warehouses.view",
+    "warehouses.edit",
+    "warehouses.delete",
+
+    // المشتريات
+    "purchases.create",
+    "purchases.view",
+    "purchases.edit",
+    "purchases.delete",
+
+    // المعاملات المالية
+    "transactions.view",
+    "transactions.create",
+    "transactions.edit",
+    "transactions.delete",
   ],
 
   // المدير المساعد: معظم الصلاحيات ما عدا الإعدادات الحساسة
@@ -175,7 +211,7 @@ export const rolePermissions: Record<Role, Permission[]> = {
     "reports.employees",
     "expenses.create",
     "expenses.view",
-    "expenses.edit",
+    // expenses.edit و expenses.delete للأدمن فقط
     "settings.general",
     "promotions.create",
     "promotions.view",
@@ -317,4 +353,19 @@ export const permissionLabels: Record<Permission, string> = {
   "promotions.view": "عرض العروض",
   "promotions.edit": "تعديل العروض",
   "promotions.delete": "حذف العروض",
+
+  "warehouses.create": "إضافة مخزن",
+  "warehouses.view": "عرض المخازن",
+  "warehouses.edit": "تعديل المخازن",
+  "warehouses.delete": "حذف المخازن",
+
+  "purchases.create": "إنشاء فاتورة شراء",
+  "purchases.view": "عرض المشتريات",
+  "purchases.edit": "تعديل المشتريات",
+  "purchases.delete": "حذف المشتريات",
+
+  "transactions.view": "عرض المعاملات المالية",
+  "transactions.create": "إنشاء معاملة مالية",
+  "transactions.edit": "تعديل المعاملات",
+  "transactions.delete": "حذف المعاملات",
 };

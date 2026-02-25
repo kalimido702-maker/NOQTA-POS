@@ -243,27 +243,21 @@ const LicenseActivation: React.FC = () => {
     <div className="container mx-auto p-6 max-w-4xl" dir="rtl">
       {/* Header */}
       <div className="mb-8">
-        <div className="flex items-center justify-between mb-6">
-          <Button
-            variant="outline"
-            onClick={() => navigate("/")}
-            className="gap-2"
-          >
-            <Home className="h-4 w-4" />
-            الصفحة الرئيسية
-          </Button>
-
-          {licenseStatus?.valid && (
+        {/* زر واحد فقط للاستمرار - يظهر بعد التفعيل */}
+        {licenseStatus?.valid && (
+          <div className="flex justify-end mb-6">
             <Button
               variant="default"
-              onClick={() => navigate("/")}
+              size="lg"
+              onClick={() => window.location.reload()}
               className="gap-2"
             >
-              الاستمرار للتطبيق
+              <Home className="h-4 w-4" />
+              الدخول للتطبيق
               <ArrowRight className="h-4 w-4" />
             </Button>
-          )}
-        </div>
+          </div>
+        )}
 
         <div className="text-center">
           <div className="inline-flex items-center justify-center w-16 h-16 rounded-full bg-primary/10 mb-4">
@@ -388,16 +382,7 @@ const LicenseActivation: React.FC = () => {
 
             <Separator className="my-4" />
 
-            <div className="flex justify-between items-center">
-              <Button
-                variant="default"
-                onClick={() => navigate("/")}
-                className="gap-2"
-              >
-                <Home className="h-4 w-4" />
-                الذهاب للصفحة الرئيسية
-              </Button>
-
+            <div className="flex justify-end items-center">
               <Button
                 variant="outline"
                 className="text-red-500 hover:text-red-600"

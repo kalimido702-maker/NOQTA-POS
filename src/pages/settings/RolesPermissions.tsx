@@ -204,6 +204,24 @@ const RolesPermissions = () => {
         approve: "اعتماد/رفض سُلفة",
       },
     },
+    warehouses: {
+      name: "المخازن",
+      actions: {
+        view: "عرض المخازن",
+        create: "إضافة مخزن",
+        update: "تعديل مخزن",
+        delete: "حذف مخزن",
+      },
+    },
+    transactions: {
+      name: "المعاملات المالية",
+      actions: {
+        view: "عرض المعاملات المالية",
+        create: "إضافة معاملة مالية",
+        update: "تعديل معاملة مالية",
+        delete: "حذف معاملة مالية",
+      },
+    },
   };
 
   const colorOptions = [
@@ -385,11 +403,10 @@ const RolesPermissions = () => {
                   <div
                     key={role.id}
                     onClick={() => setSelectedRole(role)}
-                    className={`p-3 rounded-lg cursor-pointer transition-colors ${
-                      selectedRole?.id === role.id
+                    className={`p-3 rounded-lg cursor-pointer transition-colors ${selectedRole?.id === role.id
                         ? "bg-primary text-primary-foreground"
                         : "hover:bg-muted"
-                    }`}
+                      }`}
                   >
                     <div className="flex items-center gap-2 mb-1">
                       <div className={`w-3 h-3 rounded-full ${role.color}`} />

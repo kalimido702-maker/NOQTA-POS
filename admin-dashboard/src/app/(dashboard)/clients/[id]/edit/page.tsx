@@ -32,7 +32,6 @@ export default function EditClientPage() {
         phone: '',
         address: '',
         taxNumber: '',
-        subscriptionPlan: 'basic',
         maxBranches: 1,
         maxDevices: 1,
     });
@@ -50,7 +49,6 @@ export default function EditClientPage() {
                     phone: c.phone || '',
                     address: c.address || '',
                     taxNumber: c.tax_number || c.taxNumber || '',
-                    subscriptionPlan: c.subscription_plan || c.subscriptionPlan || 'basic',
                     maxBranches: c.max_branches || c.maxBranches || 1,
                     maxDevices: c.max_devices || c.maxDevices || 1,
                 });
@@ -205,27 +203,9 @@ export default function EditClientPage() {
 
                 <Card className="mt-6">
                     <CardHeader>
-                        <CardTitle>الاشتراك</CardTitle>
+                        <CardTitle>الحدود</CardTitle>
                     </CardHeader>
                     <CardContent className="space-y-4">
-                        <div className="space-y-2">
-                            <Label htmlFor="plan">خطة الاشتراك</Label>
-                            <Select
-                                value={formData.subscriptionPlan}
-                                onValueChange={(value) => handleChange('subscriptionPlan', value)}
-                                disabled={isLoading}
-                            >
-                                <SelectTrigger>
-                                    <SelectValue placeholder="اختر الخطة" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    <SelectItem value="basic">الأساسية - 99 ج.م/شهر</SelectItem>
-                                    <SelectItem value="professional">الاحترافية - 199 ج.م/شهر</SelectItem>
-                                    <SelectItem value="enterprise">المؤسسات - 499 ج.م/شهر</SelectItem>
-                                </SelectContent>
-                            </Select>
-                        </div>
-
                         <div className="grid gap-4 md:grid-cols-2">
                             <div className="space-y-2">
                                 <Label htmlFor="maxBranches">الحد الأقصى للفروع</Label>

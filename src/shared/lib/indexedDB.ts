@@ -72,8 +72,59 @@ class IndexedDBService {
   }
 
   async migrateRolesPermissions(): Promise<void> {
-    // Handled by migrations
-    console.log("ℹ️  migrateRolesPermissions is now handled by migrations");
+    // إضافة صلاحيات جديدة للأدوار الموجودة
+    try {
+      const repo = this.service.getRepository<any>("roles");
+      const roles = await repo.getAll();
+
+      for (const role of roles) {
+        let updated = false;
+
+        // إضافة صلاحيات المخازن إذا لم تكن موجودة
+        if (!role.permissions.warehouses) {
+          if (role.id === "admin") {
+            role.permissions.warehouses = ["view", "create", "edit", "delete"];
+          } else if (role.id === "manager") {
+            role.permissions.warehouses = ["view", "create", "edit"];
+          } else if (role.id === "accountant") {
+            role.permissions.warehouses = ["view"];
+          } else {
+            role.permissions.warehouses = [];
+          }
+          updated = true;
+        }
+
+        // إضافة صلاحيات المعاملات المالية إذا لم تكن موجودة
+        if (!role.permissions.transactions) {
+          if (role.id === "admin" || role.id === "manager" || role.id === "accountant") {
+            role.permissions.transactions = ["view"];
+          } else {
+            role.permissions.transactions = [];
+          }
+          updated = true;
+        }
+
+        // إضافة edit/delete للمصروفات للأدمن فقط
+        if (role.id === "admin" && role.permissions.expenses) {
+          if (!role.permissions.expenses.includes("edit")) {
+            role.permissions.expenses.push("edit");
+            updated = true;
+          }
+          if (!role.permissions.expenses.includes("delete")) {
+            role.permissions.expenses.push("delete");
+            updated = true;
+          }
+        }
+
+        if (updated) {
+          await repo.update(role);
+          console.log(`✅ Updated permissions for role: ${role.id}`);
+        }
+      }
+      console.log("✅ migrateRolesPermissions completed");
+    } catch (error) {
+      console.error("❌ Error in migrateRolesPermissions:", error);
+    }
   }
 
   async migrateToV12(): Promise<void> {
@@ -164,4 +215,6 @@ export type {
   WhatsAppTask,
   CartItem,
   PendingOrder,
+  CashTransaction,
 } from "@/domain/entities/Index";
+

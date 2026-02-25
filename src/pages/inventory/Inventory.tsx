@@ -14,6 +14,8 @@ import {
   Calculator,
   Image as ImageIcon,
   X,
+  Barcode,
+  Printer,
 } from "lucide-react";
 import {
   db,
@@ -23,6 +25,8 @@ import {
   Unit,
   PriceType,
   ProductUnit,
+  Warehouse,
+  ProductStock,
 } from "@/shared/lib/indexedDB";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
@@ -50,6 +54,7 @@ import {
 } from "@/components/ui/select";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { printBarcodeLabels, type BarcodeLabelData } from "@/lib/printing";
 
 const Inventory = () => {
   const { can, user } = useAuth();
@@ -67,6 +72,11 @@ const Inventory = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const { toast } = useToast();
 
+  // State لطباعة الباركود
+  const [barcodePrintDialogOpen, setBarcodePrintDialogOpen] = useState(false);
+  const [barcodeSelection, setBarcodeSelection] = useState<Record<string, { selected: boolean; quantity: number }>>({});
+  const [showPriceOnBarcode, setShowPriceOnBarcode] = useState(true);
+
   // State للوحدات المتعددة
   const [productUnits, setProductUnits] = useState<any[]>([]);
   const [showUnitsDialog, setShowUnitsDialog] = useState(false);
@@ -78,6 +88,11 @@ const Inventory = () => {
     costPrice: 0,
     barcode: "",
   });
+
+  // State للمخازن
+  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const [warehouseStocks, setWarehouseStocks] = useState<Record<string, number>>({});
+  const [allProductStocks, setAllProductStocks] = useState<ProductStock[]>([]);
 
   const [formData, setFormData] = useState({
     name: "",
@@ -127,7 +142,42 @@ const Inventory = () => {
     const shiftsData = await db.getAll<Shift>("shifts");
     const activeShift = shiftsData.find((s) => s.status === "active");
     setCurrentShift(activeShift || null);
+
+    // تحميل المخازن النشطة
+    const warehousesData = await db.getAll<Warehouse>("warehouses");
+    const activeWarehouses = (warehousesData as any[]).filter((w) => w.isActive);
+    setWarehouses(activeWarehouses);
+
+    // تحميل كميات المخازن لكل المنتجات
+    const productStocksData = await db.getAll<ProductStock>("productStock");
+    setAllProductStocks(productStocksData);
   };
+
+  // توليد باركود EAN-13
+  const generateBarcode = () => {
+    // بادئة: 200 للمنتجات الداخلية
+    const prefix = "200";
+    // رقم عشوائي 9 أرقام
+    const randomPart = Math.floor(Math.random() * 1000000000).toString().padStart(9, "0");
+    const barcodeWithoutCheck = prefix + randomPart;
+
+    // حساب رقم التحقق (Check Digit) لـ EAN-13
+    let sum = 0;
+    for (let i = 0; i < 12; i++) {
+      const digit = parseInt(barcodeWithoutCheck[i]);
+      sum += digit * (i % 2 === 0 ? 1 : 3);
+    }
+    const checkDigit = (10 - (sum % 10)) % 10;
+
+    const fullBarcode = barcodeWithoutCheck + checkDigit;
+    setFormData({ ...formData, barcode: fullBarcode });
+
+    toast({
+      title: "✅ تم توليد الباركود",
+      description: `باركود EAN-13: ${fullBarcode}`,
+    });
+  };
+
 
   const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -211,6 +261,37 @@ const Inventory = () => {
         toast({ title: "✅ تم إضافة المنتج بنجاح" });
       }
 
+      // حفظ كميات المخازن
+      if (warehouses.length > 0) {
+        const allStocks = await db.getAll<ProductStock>("productStock");
+
+        for (const warehouse of warehouses) {
+          const quantity = warehouseStocks[warehouse.id] || 0;
+          const existingStock = allStocks.find(
+            (ps) => ps.productId === product.id && ps.warehouseId === warehouse.id
+          );
+
+          if (existingStock) {
+            // تحديث كمية موجودة
+            await db.update("productStock", {
+              ...existingStock,
+              quantity,
+              updatedAt: new Date().toISOString(),
+            });
+          } else if (quantity > 0) {
+            // إضافة كمية جديدة
+            const newStock: ProductStock = {
+              id: `ps_${product.id}_${warehouse.id}`,
+              productId: product.id,
+              warehouseId: warehouse.id,
+              quantity,
+              updatedAt: new Date().toISOString(),
+            };
+            await db.add("productStock", newStock);
+          }
+        }
+      }
+
       loadData();
       resetForm();
     } catch (error) {
@@ -242,6 +323,15 @@ const Inventory = () => {
 
     // تحميل وحدات المنتج
     await loadProductUnits(product.id);
+
+    // تحميل كميات المخازن للمنتج
+    const allStocks = await db.getAll<ProductStock>("productStock");
+    const productStocksData = allStocks.filter((ps) => ps.productId === product.id);
+    const stocksMap: Record<string, number> = {};
+    productStocksData.forEach((ps) => {
+      stocksMap[ps.warehouseId] = ps.quantity;
+    });
+    setWarehouseStocks(stocksMap);
 
     setDialogOpen(true);
   };
@@ -279,6 +369,7 @@ const Inventory = () => {
     });
     setEditingProduct(null);
     setImagePreview("");
+    setWarehouseStocks({});
     setDialogOpen(false);
   };
 
@@ -482,9 +573,9 @@ const Inventory = () => {
                 price: rowData.price,
                 prices: defaultPriceType
                   ? {
-                      ...existingProduct.prices,
-                      [defaultPriceType.id]: rowData.price,
-                    }
+                    ...existingProduct.prices,
+                    [defaultPriceType.id]: rowData.price,
+                  }
                   : existingProduct.prices,
                 unitId: rowData.unitId || existingProduct.unitId,
                 barcode: rowData.barcode,
@@ -654,6 +745,121 @@ const Inventory = () => {
 
   const inventoryStats = calculateInventoryValue();
 
+  // ===== دوال طباعة الباركود =====
+  const openBarcodePrintDialog = () => {
+    const initialSelection: Record<string, { selected: boolean; quantity: number }> = {};
+    products.forEach((p) => {
+      initialSelection[p.id!] = {
+        selected: !!p.barcode,
+        quantity: 1,
+      };
+    });
+    setBarcodeSelection(initialSelection);
+    setBarcodePrintDialogOpen(true);
+  };
+
+  const toggleSelectAllBarcodes = (selectAll: boolean) => {
+    const updated: Record<string, { selected: boolean; quantity: number }> = {};
+    products.forEach((p) => {
+      updated[p.id!] = {
+        selected: selectAll && !!p.barcode,
+        quantity: barcodeSelection[p.id!]?.quantity || 1,
+      };
+    });
+    setBarcodeSelection(updated);
+  };
+
+  const handlePrintBarcodes = async () => {
+    const selectedProducts: BarcodeLabelData[] = [];
+
+    Object.entries(barcodeSelection).forEach(([productId, { selected, quantity }]) => {
+      if (selected && quantity > 0) {
+        const product = products.find((p) => p.id === productId);
+        if (product && product.barcode) {
+          const defaultPriceType = priceTypes.find((pt) => pt.isDefault);
+          const priceTypeId = product.defaultPriceTypeId || defaultPriceType?.id;
+          const price = showPriceOnBarcode && priceTypeId && product.prices?.[priceTypeId]
+            ? product.prices[priceTypeId]
+            : (showPriceOnBarcode ? product.price : undefined);
+
+          selectedProducts.push({
+            productName: product.nameAr,
+            barcode: product.barcode,
+            price,
+            currency,
+            copies: quantity,
+          });
+        }
+      }
+    });
+
+    if (selectedProducts.length === 0) {
+      toast({
+        title: "⚠️ لا يوجد منتجات محددة",
+        description: "يرجى تحديد منتج واحد على الأقل للطباعة",
+        variant: "destructive",
+      });
+      return;
+    }
+
+    const result = await printBarcodeLabels(selectedProducts, { showPrice: showPriceOnBarcode });
+
+    if (result.success) {
+      toast({
+        title: "✅ تمت الطباعة",
+        description: `تم طباعة ${selectedProducts.length} منتج بنجاح`,
+      });
+      setBarcodePrintDialogOpen(false);
+    } else {
+      toast({
+        title: "❌ فشل في الطباعة",
+        description: result.error,
+        variant: "destructive",
+      });
+    }
+  };
+
+  // توليد باركود لمنتج وحفظه
+  const generateBarcodeForProduct = async (productId: string) => {
+    const product = products.find((p) => p.id === productId);
+    if (!product) return;
+
+    // توليد باركود EAN-13
+    const timestamp = Date.now().toString().slice(-10);
+    const random = Math.floor(Math.random() * 99).toString().padStart(2, "0");
+    const barcodeWithoutCheck = timestamp + random;
+
+    // حساب رقم التحقق
+    let sum = 0;
+    for (let i = 0; i < 12; i++) {
+      sum += parseInt(barcodeWithoutCheck[i]) * (i % 2 === 0 ? 1 : 3);
+    }
+    const checkDigit = (10 - (sum % 10)) % 10;
+    const fullBarcode = barcodeWithoutCheck + checkDigit;
+
+    // حفظ الباركود في المنتج
+    await db.update("products", {
+      ...product,
+      barcode: fullBarcode,
+    });
+
+    // تحديث القائمة المحلية
+    setProducts((prev) =>
+      prev.map((p) => (p.id === productId ? { ...p, barcode: fullBarcode } : p))
+    );
+
+    // تحديث selection
+    setBarcodeSelection((prev) => ({
+      ...prev,
+      [productId]: { selected: true, quantity: 1 },
+    }));
+
+    toast({
+      title: "✅ تم توليد الباركود",
+      description: `باركود: ${fullBarcode}`,
+    });
+  };
+
   return (
     <div className="min-h-screen bg-background" dir="rtl">
       <POSHeader />
@@ -673,6 +879,10 @@ const Inventory = () => {
             <Button onClick={exportToExcel} variant="outline" className="gap-2">
               <Download className="h-4 w-4" />
               تصدير
+            </Button>
+            <Button onClick={openBarcodePrintDialog} variant="outline" className="gap-2">
+              <Printer className="h-4 w-4" />
+              طباعة الباركود
             </Button>
             <Button variant="outline" className="gap-2" asChild>
               <label>
@@ -779,6 +989,28 @@ const Inventory = () => {
                       <Badge variant={status.variant}>{status.label}</Badge>
                       <span className="text-sm">الكمية: {product.stock}</span>
                     </div>
+                    {/* عرض كميات المخازن */}
+                    {warehouses.length > 0 && (() => {
+                      const productStocksForCard = allProductStocks.filter(
+                        (ps) => ps.productId === product.id
+                      );
+                      if (productStocksForCard.length === 0) return null;
+                      return (
+                        <div className="mt-2 space-y-1">
+                          {productStocksForCard.map((ps) => {
+                            const warehouse = warehouses.find((w) => w.id === ps.warehouseId);
+                            if (!warehouse || ps.quantity === 0) return null;
+                            return (
+                              <div key={ps.id} className="flex items-center gap-1 text-xs">
+                                <Badge variant="outline" className="text-[10px] h-5 px-1.5">
+                                  📦 {warehouse.name}: {ps.quantity}
+                                </Badge>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      );
+                    })()}
                   </div>
                   <div className="bg-primary/10 p-2 rounded-lg">
                     <Package className="h-5 w-5 text-primary" />
@@ -849,9 +1081,12 @@ const Inventory = () => {
             </DialogHeader>
             <form onSubmit={handleSubmit}>
               <Tabs defaultValue="basic" dir="rtl">
-                <TabsList className="grid w-full grid-cols-3">
+                <TabsList className={`grid w-full ${warehouses.length > 0 ? "grid-cols-4" : "grid-cols-3"}`}>
                   <TabsTrigger value="basic">المعلومات الأساسية</TabsTrigger>
                   <TabsTrigger value="pricing">الأسعار والصورة</TabsTrigger>
+                  {warehouses.length > 0 && (
+                    <TabsTrigger value="warehouses">المخازن</TabsTrigger>
+                  )}
                   <TabsTrigger value="units" disabled={!editingProduct}>
                     الوحدات المتعددة {!editingProduct && "(احفظ المنتج أولاً)"}
                   </TabsTrigger>
@@ -949,12 +1184,24 @@ const Inventory = () => {
                   <div className="grid grid-cols-2 gap-4">
                     <div>
                       <Label>الباركود</Label>
-                      <Input
-                        value={formData.barcode}
-                        onChange={(e) =>
-                          setFormData({ ...formData, barcode: e.target.value })
-                        }
-                      />
+                      <div className="flex gap-2">
+                        <Input
+                          value={formData.barcode}
+                          onChange={(e) =>
+                            setFormData({ ...formData, barcode: e.target.value })
+                          }
+                          placeholder="أدخل الباركود أو ولّد واحد"
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          onClick={generateBarcode}
+                          className="shrink-0"
+                        >
+                          <Barcode className="h-4 w-4 ml-1" />
+                          توليد
+                        </Button>
+                      </div>
                     </div>
                     <div>
                       <Label>تاريخ الصلاحية</Label>
@@ -971,6 +1218,41 @@ const Inventory = () => {
                     </div>
                   </div>
                 </TabsContent>
+
+                {/* Warehouses Tab Content */}
+                {warehouses.length > 0 && (
+                  <TabsContent value="warehouses" className="space-y-4">
+                    <div className="bg-muted/50 p-4 rounded-lg">
+                      <h4 className="font-semibold mb-4 flex items-center gap-2">
+                        <Package className="h-4 w-4" />
+                        كميات المخازن
+                      </h4>
+                      <div className="grid gap-3">
+                        {warehouses.map((warehouse) => (
+                          <div key={warehouse.id} className="flex items-center justify-between gap-4 bg-background p-3 rounded-lg border">
+                            <Label className="font-medium flex-1">{warehouse.name}</Label>
+                            <Input
+                              type="number"
+                              min={0}
+                              className="w-32 text-center"
+                              value={warehouseStocks[warehouse.id] || 0}
+                              onChange={(e) =>
+                                setWarehouseStocks({
+                                  ...warehouseStocks,
+                                  [warehouse.id]: parseInt(e.target.value) || 0,
+                                })
+                              }
+                              placeholder="0"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                      <p className="text-sm text-muted-foreground mt-3">
+                        💡 يمكنك تحديد الكمية المتاحة لكل مخزن بشكل منفصل
+                      </p>
+                    </div>
+                  </TabsContent>
+                )}
 
                 <TabsContent value="pricing" className="space-y-4">
                   <div>
@@ -1424,16 +1706,44 @@ const Inventory = () => {
 
               <div>
                 <Label>الباركود (اختياري)</Label>
-                <Input
-                  value={unitFormData.barcode}
-                  onChange={(e) =>
-                    setUnitFormData({
-                      ...unitFormData,
-                      barcode: e.target.value,
-                    })
-                  }
-                  placeholder="باركود خاص بهذه الوحدة"
-                />
+                <div className="flex gap-2">
+                  <Input
+                    value={unitFormData.barcode}
+                    onChange={(e) =>
+                      setUnitFormData({
+                        ...unitFormData,
+                        barcode: e.target.value,
+                      })
+                    }
+                    placeholder="باركود خاص بهذه الوحدة"
+                  />
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => {
+                      // توليد باركود EAN-13 للوحدة
+                      const prefix = "201"; // 201 للوحدات
+                      const randomPart = Math.floor(Math.random() * 1000000000).toString().padStart(9, "0");
+                      const barcodeWithoutCheck = prefix + randomPart;
+                      let sum = 0;
+                      for (let i = 0; i < 12; i++) {
+                        const digit = parseInt(barcodeWithoutCheck[i]);
+                        sum += digit * (i % 2 === 0 ? 1 : 3);
+                      }
+                      const checkDigit = (10 - (sum % 10)) % 10;
+                      const fullBarcode = barcodeWithoutCheck + checkDigit;
+                      setUnitFormData({ ...unitFormData, barcode: fullBarcode });
+                      toast({
+                        title: "✅ تم توليد الباركود",
+                        description: `باركود: ${fullBarcode}`,
+                      });
+                    }}
+                    className="shrink-0"
+                  >
+                    <Barcode className="h-4 w-4 ml-1" />
+                    توليد
+                  </Button>
+                </div>
               </div>
             </div>
 
@@ -1451,6 +1761,135 @@ const Inventory = () => {
             </DialogFooter>
           </DialogContent>
         </Dialog>
+
+        {/* Barcode Print Dialog */}
+        <Dialog open={barcodePrintDialogOpen} onOpenChange={setBarcodePrintDialogOpen}>
+          <DialogContent className="max-w-4xl max-h-[80vh] overflow-hidden flex flex-col">
+            <DialogHeader>
+              <DialogTitle className="flex items-center gap-2">
+                <Printer className="h-5 w-5" />
+                طباعة الباركود
+              </DialogTitle>
+            </DialogHeader>
+
+            {/* أزرار التحكم */}
+            <div className="flex items-center justify-between gap-4 py-2 border-b">
+              <div className="flex gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => toggleSelectAllBarcodes(true)}
+                >
+                  تحديد الكل
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => toggleSelectAllBarcodes(false)}
+                >
+                  إلغاء تحديد الكل
+                </Button>
+              </div>
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="showPrice"
+                  checked={showPriceOnBarcode}
+                  onCheckedChange={(checked) => setShowPriceOnBarcode(checked === true)}
+                />
+                <Label htmlFor="showPrice" className="cursor-pointer">
+                  إظهار السعر على الباركود
+                </Label>
+              </div>
+            </div>
+
+            {/* قائمة المنتجات */}
+            <div className="flex-1 overflow-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-muted sticky top-0">
+                  <tr>
+                    <th className="p-2 text-right w-12">#</th>
+                    <th className="p-2 text-right">المنتج</th>
+                    <th className="p-2 text-right w-40">الباركود</th>
+                    <th className="p-2 text-center w-24">الكمية</th>
+                    <th className="p-2 text-center w-20">تحديد</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {products.map((product, index) => (
+                    <tr key={product.id} className="border-b hover:bg-muted/50">
+                      <td className="p-2 text-muted-foreground">{index + 1}</td>
+                      <td className="p-2 font-medium">{product.nameAr}</td>
+                      <td className="p-2">
+                        {product.barcode ? (
+                          <code className="text-xs bg-muted px-2 py-1 rounded">
+                            {product.barcode}
+                          </code>
+                        ) : (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => generateBarcodeForProduct(product.id!)}
+                            className="h-7 text-xs"
+                          >
+                            <Barcode className="h-3 w-3 ml-1" />
+                            توليد باركود
+                          </Button>
+                        )}
+                      </td>
+                      <td className="p-2 text-center">
+                        {product.barcode && (
+                          <Input
+                            type="number"
+                            min={1}
+                            max={100}
+                            value={barcodeSelection[product.id!]?.quantity || 1}
+                            onChange={(e) =>
+                              setBarcodeSelection({
+                                ...barcodeSelection,
+                                [product.id!]: {
+                                  ...barcodeSelection[product.id!],
+                                  quantity: parseInt(e.target.value) || 1,
+                                },
+                              })
+                            }
+                            className="w-16 h-8 text-center"
+                          />
+                        )}
+                      </td>
+                      <td className="p-2 text-center">
+                        {product.barcode && (
+                          <Checkbox
+                            checked={barcodeSelection[product.id!]?.selected || false}
+                            onCheckedChange={(checked) =>
+                              setBarcodeSelection({
+                                ...barcodeSelection,
+                                [product.id!]: {
+                                  ...barcodeSelection[product.id!],
+                                  selected: checked === true,
+                                },
+                              })
+                            }
+                          />
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            <DialogFooter className="pt-4 border-t">
+              <Button variant="outline" onClick={() => setBarcodePrintDialogOpen(false)}>
+                إلغاء
+              </Button>
+              <Button onClick={handlePrintBarcodes} className="gap-2">
+                <Printer className="h-4 w-4" />
+                طباعة المحدد
+              </Button>
+            </DialogFooter>
+          </DialogContent>
+        </Dialog>
+
       </div>
     </div>
   );

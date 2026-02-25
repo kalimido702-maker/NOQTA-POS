@@ -1,6 +1,5 @@
 import { useState, useEffect, useRef } from "react";
 import { POSHeader } from "@/components/POS/POSHeader";
-import { InvoicePrint } from "@/components/common/InvoicePrint";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Card } from "@/components/ui/card";
@@ -11,7 +10,6 @@ import {
   Trash2,
   Pause,
   Save,
-  Printer,
   UserPlus,
   X,
   Banknote,
@@ -20,6 +18,7 @@ import {
   Tag,
   Percent,
   FileText,
+  Printer,
 } from "lucide-react";
 import {
   db,
@@ -35,6 +34,9 @@ import {
   ProductUnit,
   CartItem,
   PendingOrder,
+  CashTransaction,
+  Warehouse,
+  ProductStock,
 } from "@/shared/lib/indexedDB";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/contexts/AuthContext";
@@ -51,8 +53,7 @@ import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { createWithAudit } from "@/lib/transactionService";
-import { thermalPrinter } from "@/lib/thermalPrinter";
-import { InvoiceReceiptGenerator } from "@/lib/invoiceReceiptGenerator";
+import { printInvoiceReceipt, type InvoiceReceiptData, type InvoiceItem } from "@/lib/printing";
 import {
   Dialog,
   DialogContent,
@@ -73,6 +74,7 @@ const POSv2 = () => {
   const { getSetting } = useSettingsContext();
   const { currentShift: contextShift, refreshShift } = useShift();
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const addingToCartRef = useRef(false);
 
   // States
   const [products, setProducts] = useState<Product[]>([]);
@@ -121,6 +123,15 @@ const POSv2 = () => {
   const [selectedProductUnitId, setSelectedProductUnitId] =
     useState<string>("");
 
+  // Warehouse Selection Dialog
+  const [warehouses, setWarehouses] = useState<Warehouse[]>([]);
+  const [productStocks, setProductStocks] = useState<ProductStock[]>([]);
+  const [warehouseSelectionDialog, setWarehouseSelectionDialog] = useState(false);
+  const [productForWarehouseSelection, setProductForWarehouseSelection] = useState<Product | null>(null);
+  const [unitForWarehouseSelection, setUnitForWarehouseSelection] = useState<ProductUnit | null>(null);
+  const [selectedWarehouseId, setSelectedWarehouseId] = useState<string>("");
+  const [productStocksForProduct, setProductStocksForProduct] = useState<ProductStock[]>([]);
+
   // Installment
   const [installmentMonths, setInstallmentMonths] = useState<string>("3");
   const [downPayment, setDownPayment] = useState<string>("");
@@ -133,10 +144,6 @@ const POSv2 = () => {
     address: "",
     initialCreditBalance: 0,
   });
-
-  // Print Invoice
-  const [printDialogOpen, setPrintDialogOpen] = useState(false);
-  const [invoiceToPrint, setInvoiceToPrint] = useState<Invoice | null>(null);
 
   const taxRate = parseFloat(getSetting("taxRate") || "14");
   const currency = getSetting("currency") || "EGP";
@@ -152,9 +159,21 @@ const POSv2 = () => {
   useEffect(() => {
     const handleFocus = () => {
       const active = document.activeElement;
-      if (active?.tagName !== "INPUT" && active?.tagName !== "TEXTAREA") {
-        searchInputRef.current?.focus();
+      // Don't steal focus from inputs/textareas
+      if (active?.tagName === "INPUT" || active?.tagName === "TEXTAREA") {
+        return;
       }
+      // Don't steal focus if a dropdown/popover/dialog is open
+      const openDropdown = document.querySelector('[data-state="open"]');
+      if (openDropdown) {
+        return;
+      }
+      // Don't steal focus if a radix overlay is present
+      const radixOverlay = document.querySelector('[data-radix-popper-content-wrapper], [data-radix-menu-content]');
+      if (radixOverlay) {
+        return;
+      }
+      searchInputRef.current?.focus();
     };
     const interval = setInterval(handleFocus, 200);
     return () => clearInterval(interval);
@@ -173,6 +192,8 @@ const POSv2 = () => {
       unitsData,
       paymentMethodsData,
       promotionsData,
+      warehousesData,
+      productStocksData,
     ] = await Promise.all([
       db.getAll<Product>("products"),
       db.getAll<ProductCategory>("productCategories"),
@@ -183,12 +204,20 @@ const POSv2 = () => {
       db.getAll<Unit>("units"),
       db.getAll<PaymentMethod>("paymentMethods"),
       db.getAll<Promotion>("promotions"),
+      db.getAll<Warehouse>("warehouses"),
+      db.getAll<ProductStock>("productStock"),
     ]);
 
     setProducts(productsData);
     setCategories(categoriesData.filter((c) => c.active));
     setCustomers(customersData);
     // currentShift now comes from ShiftContext
+
+    // Set warehouses and productStocks
+    const activeWarehouses = (warehousesData as any[]).filter((w) => w.isActive);
+    setWarehouses(activeWarehouses);
+    setProductStocks(productStocksData);
+    console.log("📦 Loaded warehouses:", activeWarehouses.length, "productStocks:", productStocksData.length);
 
     const sortedPriceTypes = priceTypesData.sort(
       (a, b) => a.displayOrder - b.displayOrder
@@ -248,57 +277,91 @@ const POSv2 = () => {
 
   // Cart operations
   const addToCart = async (product: Product) => {
-    // Check if product has multiple units
-    const productUnits = await db.getByIndex<ProductUnit>(
-      "productUnits",
-      "productId",
-      product.id
-    );
+    // Guard against rapid clicks causing duplicate cart entries
+    if (addingToCartRef.current) return;
+    addingToCartRef.current = true;
 
-    console.log("Product units for", product.nameAr, ":", productUnits);
+    try {
+      // Check if product has multiple units
+      const productUnits = await db.getByIndex<ProductUnit>(
+        "productUnits",
+        "productId",
+        product.id
+      );
 
-    if (productUnits && productUnits.length > 0) {
-      // Show unit selection dialog
-      setProductForUnitSelection(product);
-      setAvailableProductUnits(productUnits);
-      setSelectedProductUnitId(productUnits[0]?.id || "");
-      setUnitSelectionDialog(true);
-      return;
+      console.log("Product units for", product.nameAr, ":", productUnits);
+
+      if (productUnits && productUnits.length > 0) {
+        // Show unit selection dialog
+        setProductForUnitSelection(product);
+        setAvailableProductUnits(productUnits);
+        setSelectedProductUnitId(productUnits[0]?.id || "");
+        setUnitSelectionDialog(true);
+        return;
+      }
+
+      // No multiple units, add normally
+      addToCartWithUnit(product, null);
+    } finally {
+      addingToCartRef.current = false;
     }
-
-    // No multiple units, add normally
-    addToCartWithUnit(product, null);
   };
 
   const addToCartWithUnit = (
     product: Product,
     productUnit: ProductUnit | null
   ) => {
+    // Check if we have active warehouses
+    if (warehouses.length > 0) {
+      // Get product stocks for this product
+      const stocksForProduct = productStocks.filter(
+        (ps) => ps.productId === product.id
+      );
+
+      if (stocksForProduct.length > 0) {
+        // Show warehouse selection dialog
+        setProductForWarehouseSelection(product);
+        setUnitForWarehouseSelection(productUnit);
+        setProductStocksForProduct(stocksForProduct);
+
+        // Set default to first warehouse with stock
+        const firstStock = stocksForProduct[0];
+        setSelectedWarehouseId(firstStock?.warehouseId || warehouses[0]?.id || "");
+        setWarehouseSelectionDialog(true);
+        setUnitSelectionDialog(false);
+        return;
+      }
+    }
+
+    // No warehouses or no stocks - add to cart without warehouse
+    addToCartFinal(product, productUnit, null, null);
+  };
+
+  // Final function to add to cart with all resolved parameters
+  const addToCartFinal = (
+    product: Product,
+    productUnit: ProductUnit | null,
+    warehouseId: string | null,
+    warehouseName: string | null
+  ) => {
     const conversionFactor = productUnit?.conversionFactor || 1;
 
+    // Find existing item (same product, same unit, same warehouse)
     const existing = cartItems.find(
-      (i) => i.id === product.id && i.productUnitId === productUnit?.id
+      (i) => i.id === product.id
+        && i.productUnitId === productUnit?.id
+        && i.warehouseId === warehouseId
     );
 
     if (existing) {
-      // Check stock availability (in base units)
-      const totalNeededStock =
-        (existing.quantity + 1) * (existing.conversionFactor || 1);
-      if (totalNeededStock > product.stock) {
-        toast({ title: "الكمية غير متوفرة", variant: "destructive" });
-        return;
-      }
+      // Update quantity
       updateQuantity(
         existing.id,
         existing.quantity + 1,
-        existing.productUnitId
+        existing.productUnitId,
+        existing.warehouseId
       );
     } else {
-      if (product.stock < conversionFactor) {
-        toast({ title: "المنتج غير متوفر", variant: "destructive" });
-        return;
-      }
-
       // Get price type
       const priceTypeId =
         selectedPriceTypeId ||
@@ -327,6 +390,15 @@ const POSv2 = () => {
       // Get selected unit name (from productUnit if available)
       const selectedUnitName = productUnit?.unitName || baseUnit?.name;
 
+      // Get stock from warehouse or product
+      let stockAmount = product.stock;
+      if (warehouseId) {
+        const stockEntry = productStocks.find(
+          (ps) => ps.productId === product.id && ps.warehouseId === warehouseId
+        );
+        stockAmount = stockEntry?.quantity || 0;
+      }
+
       setCartItems([
         ...cartItems,
         {
@@ -334,7 +406,7 @@ const POSv2 = () => {
           name: product.name,
           nameAr: product.nameAr,
           price: calculatedPrice,
-          stock: product.stock,
+          stock: stockAmount,
           quantity: 1,
           priceTypeId: priceTypeId,
           priceTypeName: priceType?.name,
@@ -344,11 +416,32 @@ const POSv2 = () => {
           productUnitId: productUnit?.id,
           conversionFactor: conversionFactor,
           selectedUnitName: selectedUnitName,
+          warehouseId: warehouseId || undefined,
+          warehouseName: warehouseName || undefined,
         },
       ]);
     }
     setSearchQuery("");
     setUnitSelectionDialog(false);
+    setWarehouseSelectionDialog(false);
+  };
+
+  // Handle warehouse selection confirmation
+  const handleWarehouseSelectionConfirm = () => {
+    if (!productForWarehouseSelection) return;
+
+    const selectedWarehouse = warehouses.find((w) => w.id === selectedWarehouseId);
+
+    addToCartFinal(
+      productForWarehouseSelection,
+      unitForWarehouseSelection,
+      selectedWarehouseId || null,
+      selectedWarehouse?.name || null
+    );
+
+    setWarehouseSelectionDialog(false);
+    setProductForWarehouseSelection(null);
+    setUnitForWarehouseSelection(null);
   };
 
   const handleUnitSelectionConfirm = () => {
@@ -362,11 +455,11 @@ const POSv2 = () => {
     addToCartWithUnit(productForUnitSelection, selectedUnit);
   };
 
-  const updateQuantity = (id: string, qty: number, productUnitId?: string) => {
+  const updateQuantity = (id: string, qty: number, productUnitId?: string, warehouseId?: string) => {
     if (qty <= 0) {
       setCartItems(
         cartItems.filter(
-          (i) => !(i.id === id && i.productUnitId === productUnitId)
+          (i) => !(i.id === id && i.productUnitId === productUnitId && i.warehouseId === warehouseId)
         )
       );
       return;
@@ -374,21 +467,14 @@ const POSv2 = () => {
 
     const product = products.find((p) => p.id === id);
     const cartItem = cartItems.find(
-      (i) => i.id === id && i.productUnitId === productUnitId
+      (i) => i.id === id && i.productUnitId === productUnitId && i.warehouseId === warehouseId
     );
 
-    if (product && cartItem) {
-      // Check stock in base units
-      const neededStock = qty * (cartItem.conversionFactor || 1);
-      if (neededStock > product.stock) {
-        toast({ title: "الكمية غير متوفرة", variant: "destructive" });
-        return;
-      }
-    }
+    // السماح بإضافة أي كمية حتى لو تجاوزت المخزون المتاح
 
     setCartItems(
       cartItems.map((i) =>
-        i.id === id && i.productUnitId === productUnitId
+        i.id === id && i.productUnitId === productUnitId && i.warehouseId === warehouseId
           ? { ...i, quantity: qty }
           : i
       )
@@ -447,10 +533,10 @@ const POSv2 = () => {
     setCartItems(updatedItems);
   };
 
-  const removeItem = (id: string, productUnitId?: string) => {
+  const removeItem = (id: string, productUnitId?: string, warehouseId?: string) => {
     setCartItems(
       cartItems.filter(
-        (i) => !(i.id === id && i.productUnitId === productUnitId)
+        (i) => !(i.id === id && i.productUnitId === productUnitId && i.warehouseId === warehouseId)
       )
     );
   };
@@ -946,6 +1032,23 @@ const POSv2 = () => {
     });
   };
 
+  const getCustomerName = (customerId?: string) => {
+    if (!customerId) return "عميل نقدي";
+    const customer = customers.find((c) => c.id === customerId);
+    return customer?.name || "غير محدد";
+  };
+
+  // دالة مساعدة لحساب المبلغ المدفوع الفعلي (للداتا القديمة)
+  const getActualPaidAmount = (invoice: Invoice): number => {
+    const hasPaymentMethod = invoice.paymentMethodIds && invoice.paymentMethodIds.length > 0;
+    const isCashInvoice = invoice.paymentType === "cash";
+    // لو فاتورة نقدية وليها طريقة دفع بس paidAmount = 0، يبقى مدفوعة بالكامل
+    if (isCashInvoice && hasPaymentMethod && (invoice.paidAmount || 0) === 0) {
+      return invoice.total || 0;
+    }
+    return invoice.paidAmount || 0;
+  };
+
   // Save invoice
   const saveInvoice = async (print = false) => {
     if (!user || !contextShift) {
@@ -1003,18 +1106,20 @@ const POSv2 = () => {
             ?.id ||
           "";
 
-        if (paymentMethodId) {
+        if (paymentType === "cash") {
+          // الفاتورة النقدية دايماً مدفوعة بالكامل
+          actualPaid = total;
           paymentMethodIds = [paymentMethodId];
-
-          // للفاتورة النقدية: لو طريقة الدفع متحددة، المدفوع = الإجمالي
-          // للفاتورة الآجلة أو التقسيط: المدفوع = ما دخله المستخدم
-          if (paymentType === "cash") {
-            actualPaid = total; // الفاتورة النقدية دايماً مدفوعة بالكامل
-            paymentMethodAmounts = { [paymentMethodId]: total };
-          } else {
-            // آجل أو تقسيط - استخدم المبلغ المدخل
-            paymentMethodAmounts = { [paymentMethodId]: paid };
-          }
+          paymentMethodAmounts = { [paymentMethodId]: total };
+        } else if (paid > 0 && paymentMethodId) {
+          // آجل أو تقسيط مع دفع جزئي - استخدم طريقة الدفع المختارة للمبلغ المدفوع فقط
+          paymentMethodIds = [paymentMethodId];
+          paymentMethodAmounts = { [paymentMethodId]: paid };
+        } else {
+          // آجل أو تقسيط بدون دفع (paid = 0) - لا نضيف لطرق الدفع
+          // هذا يمنع إضافة 0 للنقدي في ملخص اليوم
+          paymentMethodIds = [];
+          paymentMethodAmounts = {};
         }
       }
 
@@ -1162,16 +1267,79 @@ const POSv2 = () => {
       console.log("🔍 Verified shift from DB:", verifyShift);
       console.log("🔍 Verified shift sales:", verifyShift?.sales);
 
-      // Update stock (considering conversion factors for multi-unit)
+      // تسجيل المبالغ المدفوعة في الخزينة / الحساب البنكي
+      // نقدي -> الخزينة، أي طريقة أخرى -> الحساب البنكي
+      if (paymentType === "cash" || actualPaid > 0) {
+        // جلب الأرصدة الحالية من المعاملات السابقة
+        const existingTransactions = await db.getAll<CashTransaction>("cashTransactions");
+
+        // تسجيل كل مبلغ مدفوع حسب طريقة الدفع
+        for (const methodId of paymentMethodIds) {
+          const method = paymentMethods.find((pm) => pm.id === methodId);
+          const amount = paymentMethodAmounts[methodId] || 0;
+
+          if (amount > 0 && method) {
+            // تحديد هل المبلغ يروح للخزينة أو الحساب البنكي
+            const category: "cash" | "wallet" = method.type === "cash" ? "cash" : "wallet";
+
+            // حساب الرصيد الحالي للفئة
+            const currentCategoryBalance = existingTransactions
+              .filter((t) => t.category === category)
+              .reduce((bal, t) => t.type === "deposit" ? bal + t.amount : bal - t.amount, 0);
+
+            const newBalance = currentCategoryBalance + amount;
+
+            const cashTx: CashTransaction = {
+              id: `ct_${invoice.id}_${methodId}_${Date.now()}`,
+              type: "deposit",
+              category,
+              amount,
+              balanceAfter: newBalance,
+              description: `فاتورة بيع رقم ${invoice.id} - ${method.name}`,
+              customerOrSupplier: invoice.customerName,
+              paymentMethodId: methodId,
+              paymentMethodName: method.name,
+              date: new Date().toISOString(),
+              userId: user.id,
+              userName: user.name,
+              shiftId: contextShift.id,
+              invoiceId: invoice.id,
+              createdAt: new Date().toISOString(),
+            };
+
+            await db.add("cashTransactions", cashTx);
+            console.log(`💰 Recorded ${amount} to ${category} from invoice ${invoice.id}`);
+          }
+        }
+      }
+
+      // Update stock (considering conversion factors for multi-unit and warehouses)
       for (const item of cartItems) {
         const product = products.find((p) => p.id === item.id);
         if (product) {
           // Calculate stock to deduct based on conversion factor
           const stockToDeduct = item.quantity * (item.conversionFactor || 1);
-          await db.update("products", {
-            ...product,
-            stock: product.stock - stockToDeduct,
-          });
+
+          if (item.warehouseId) {
+            // Deduct from specific warehouse's ProductStock
+            const existingStock = productStocks.find(
+              (ps) => ps.productId === item.id && ps.warehouseId === item.warehouseId
+            );
+            if (existingStock) {
+              await db.update("productStock", {
+                ...existingStock,
+                quantity: Math.max(0, existingStock.quantity - stockToDeduct),
+                updatedAt: new Date().toISOString(),
+              });
+              console.log(`📦 Deducted ${stockToDeduct} from warehouse ${item.warehouseName} for product ${item.nameAr}`);
+            }
+          } else {
+            // Fallback: Deduct from Product.stock (no warehouse)
+            await db.update("products", {
+              ...product,
+              stock: product.stock - stockToDeduct,
+            });
+          }
         }
       }
 
@@ -1186,13 +1354,45 @@ const POSv2 = () => {
 
       toast({ title: "تم حفظ الفاتورة" });
 
-      // فتح نافذة الطباعة إذا طُلب ذلك
+      // طباعة الفاتورة إذا طُلب ذلك
       if (print) {
-        setInvoiceToPrint(invoice);
-        setPrintDialogOpen(true);
+        const receiptData: InvoiceReceiptData = {
+          invoiceNumber: invoice.id,
+          date: new Date(invoice.createdAt).toLocaleDateString("ar-EG", {
+            year: "numeric",
+            month: "short",
+            day: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
+          }),
+          customerName: getCustomerName(invoice.customerId),
+          items: invoice.items.map((item): InvoiceItem => ({
+            name: item.productName,
+            quantity: item.quantity,
+            price: item.price,
+            total: item.total,
+          })),
+          subtotal: invoice.subtotal,
+          discount: invoice.discount,
+          tax: invoice.tax,
+          total: invoice.total,
+          paidAmount: getActualPaidAmount(invoice),
+        };
+
+        const printResult = await printInvoiceReceipt(receiptData, {
+          storeName,
+          storeAddress,
+          storePhone,
+          currency,
+        });
+
+        if (!printResult.success) {
+          toast({ title: "فشل في الطباعة", description: printResult.error, variant: "destructive" });
+        }
       }
 
       clearCart();
+
       await loadData();
     } catch (error) {
       toast({ title: "خطأ في الحفظ", variant: "destructive" });
@@ -1200,14 +1400,14 @@ const POSv2 = () => {
   };
 
   return (
-    <div className="h-screen flex flex-col bg-background" dir="rtl">
+    <div className="h-full flex flex-col bg-background" dir="rtl">
       <POSHeader />
 
       <div className="flex-1 flex overflow-hidden">
         <ResizablePanelGroup direction="horizontal">
           {/* Right Side - Products */}
           <ResizablePanel defaultSize={60} minSize={40}>
-            <div className="h-full flex flex-col p-3 gap-3">
+            <div className="h-full flex flex-col p-3 gap-3 min-h-0">
               {/* Search & Filter */}
               <div className="flex gap-2">
                 <div className="relative flex-1">
@@ -1245,7 +1445,7 @@ const POSv2 = () => {
               </div>
 
               {/* Products Grid */}
-              <div className="flex-1 overflow-auto">
+              <div className="flex-1 overflow-auto min-h-0">
                 <div className="grid grid-cols-5 gap-2">
                   {filteredProducts.map((p) => (
                     <Card
@@ -1324,7 +1524,7 @@ const POSv2 = () => {
 
               {/* Pending Orders */}
               {pendingOrders.length > 0 && (
-                <Card className="p-2">
+                <Card className="p-2 shrink-0">
                   <div className="flex gap-2 items-center mb-2">
                     <Pause className="h-4 w-4" />
                     <span className="text-sm font-bold">
@@ -1397,27 +1597,32 @@ const POSv2 = () => {
                                 <div className="font-bold text-xs">
                                   {item.nameAr}
                                 </div>
-                                {item.selectedUnitName && (
-                                  <div className="text-[10px] text-muted-foreground flex items-center gap-1">
-                                    <Badge
-                                      variant="secondary"
-                                      className="text-[9px] h-4 px-1"
-                                    >
-                                      {item.selectedUnitName}
-                                    </Badge>
-                                    {item.conversionFactor &&
-                                      item.conversionFactor > 1 && (
-                                        <span>
-                                          ({item.conversionFactor} قطعة)
-                                        </span>
-                                      )}
-                                  </div>
-                                )}
-                                {!item.selectedUnitName && item.unitName && (
-                                  <div className="text-[10px] text-muted-foreground">
-                                    {item.unitName}
-                                  </div>
-                                )}
+                                <div className="text-[10px] text-muted-foreground flex items-center gap-1 flex-wrap mt-0.5">
+                                  {item.selectedUnitName && (
+                                    <>
+                                      <Badge
+                                        variant="secondary"
+                                        className="text-[9px] h-4 px-1"
+                                      >
+                                        {item.selectedUnitName}
+                                      </Badge>
+                                      {item.conversionFactor &&
+                                        item.conversionFactor > 1 && (
+                                          <span>
+                                            ({item.conversionFactor} قطعة)
+                                          </span>
+                                        )}
+                                    </>
+                                  )}
+                                  {!item.selectedUnitName && item.unitName && (
+                                    <span>{item.unitName}</span>
+                                  )}
+                                  {item.warehouseName && (
+                                    <span className="text-primary font-medium">
+                                      • {item.warehouseName}
+                                    </span>
+                                  )}
+                                </div>
                               </td>
                               <td className="p-2">
                                 <div className="flex items-center justify-center gap-1">
@@ -1428,7 +1633,8 @@ const POSv2 = () => {
                                       updateQuantity(
                                         item.id,
                                         item.quantity - 1,
-                                        item.productUnitId
+                                        item.productUnitId,
+                                        item.warehouseId
                                       )
                                     }
                                     className="h-7 w-7 p-0"
@@ -1442,7 +1648,8 @@ const POSv2 = () => {
                                       updateQuantity(
                                         item.id,
                                         parseInt(e.target.value) || 1,
-                                        item.productUnitId
+                                        item.productUnitId,
+                                        item.warehouseId
                                       )
                                     }
                                     className="h-7 w-14 text-center p-1 text-xs"
@@ -1454,7 +1661,8 @@ const POSv2 = () => {
                                       updateQuantity(
                                         item.id,
                                         item.quantity + 1,
-                                        item.productUnitId
+                                        item.productUnitId,
+                                        item.warehouseId
                                       )
                                     }
                                     className="h-7 w-7 p-0"
@@ -1495,7 +1703,7 @@ const POSv2 = () => {
                                   size="sm"
                                   variant="ghost"
                                   onClick={() =>
-                                    removeItem(item.id, item.productUnitId)
+                                    removeItem(item.id, item.productUnitId, item.warehouseId)
                                   }
                                   className="h-7 w-7 p-0"
                                 >
@@ -2226,6 +2434,92 @@ const POSv2 = () => {
         </DialogContent>
       </Dialog>
 
+      {/* Warehouse Selection Dialog */}
+      <Dialog open={warehouseSelectionDialog} onOpenChange={setWarehouseSelectionDialog}>
+        <DialogContent dir="rtl" className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>اختر المخزن</DialogTitle>
+          </DialogHeader>
+          {productForWarehouseSelection && (
+            <div className="space-y-4">
+              <div className="p-3 bg-muted rounded-lg">
+                <p className="font-semibold">
+                  {productForWarehouseSelection.nameAr}
+                </p>
+                {unitForWarehouseSelection && (
+                  <p className="text-sm text-muted-foreground">
+                    الوحدة: {unitForWarehouseSelection.unitName}
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <Label>المخزن</Label>
+                <Select
+                  value={selectedWarehouseId}
+                  onValueChange={setSelectedWarehouseId}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="اختر المخزن" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {warehouses.map((warehouse) => {
+                      const stock = productStocksForProduct.find(
+                        (ps) => ps.warehouseId === warehouse.id
+                      );
+                      const quantity = stock?.quantity || 0;
+
+                      return (
+                        <SelectItem key={warehouse.id} value={warehouse.id}>
+                          <div className="flex items-center justify-between gap-4 w-full">
+                            <span className="font-semibold">
+                              {warehouse.name}
+                            </span>
+                            <Badge
+                              variant={quantity > 0 ? "secondary" : "destructive"}
+                            >
+                              {quantity} متاح
+                            </Badge>
+                          </div>
+                        </SelectItem>
+                      );
+                    })}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {/* Show selected warehouse stock */}
+              {selectedWarehouseId && (
+                <div className="p-3 bg-green-50 dark:bg-green-900/20 rounded-lg">
+                  <div className="flex justify-between items-center">
+                    <span>الكمية المتاحة:</span>
+                    <span className="font-bold text-lg">
+                      {productStocksForProduct.find(
+                        (ps) => ps.warehouseId === selectedWarehouseId
+                      )?.quantity || 0}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          <DialogFooter>
+            <Button
+              variant="outline"
+              onClick={() => {
+                setWarehouseSelectionDialog(false);
+                setProductForWarehouseSelection(null);
+                setUnitForWarehouseSelection(null);
+                setProductStocksForProduct([]);
+              }}
+            >
+              إلغاء
+            </Button>
+            <Button onClick={handleWarehouseSelectionConfirm}>إضافة للسلة</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Promotions Dialog */}
       <Dialog open={promotionDialogOpen} onOpenChange={setPromotionDialogOpen}>
         <DialogContent dir="rtl">
@@ -2303,17 +2597,6 @@ const POSv2 = () => {
           </DialogFooter>
         </DialogContent>
       </Dialog>
-
-      {/* Print Dialog */}
-      {printDialogOpen && invoiceToPrint && (
-        <InvoicePrint
-          invoice={invoiceToPrint}
-          onClose={() => {
-            setPrintDialogOpen(false);
-            setInvoiceToPrint(null);
-          }}
-        />
-      )}
     </div>
   );
 };

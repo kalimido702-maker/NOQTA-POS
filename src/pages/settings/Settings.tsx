@@ -40,7 +40,9 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { Palette, Moon, Sun } from "lucide-react";
+import { Palette, Moon, Sun, Printer } from "lucide-react";
+import { PrintSettingsTab } from "@/components/settings/PrintSettingsTab";
+import { isDemoMode } from "@/lib/demoService";
 
 const Settings = () => {
   const { can } = useAuth();
@@ -487,6 +489,7 @@ const Settings = () => {
         <Tabs defaultValue="general" className="space-y-4">
           <TabsList>
             <TabsTrigger value="general">عام</TabsTrigger>
+            <TabsTrigger value="print">الطباعة</TabsTrigger>
             <TabsTrigger value="theme">الثيمات والألوان</TabsTrigger>
             <TabsTrigger value="store">بيانات المتجر</TabsTrigger>
             <TabsTrigger value="whatsapp">واتساب</TabsTrigger>
@@ -556,6 +559,11 @@ const Settings = () => {
                 </Button>
               </div>
             </Card>
+          </TabsContent>
+
+          {/* Print Settings Tab */}
+          <TabsContent value="print">
+            <PrintSettingsTab />
           </TabsContent>
 
           <TabsContent value="theme">
@@ -1007,6 +1015,19 @@ const Settings = () => {
 
           <TabsContent value="backup">
             <div className="space-y-6">
+              {/* Demo Mode Warning */}
+              {isDemoMode() && (
+                <Card className="p-4 border-amber-500 bg-amber-50 dark:bg-amber-950">
+                  <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300">
+                    <Shield className="h-5 w-5" />
+                    <span className="font-bold">⚠️ النسخة التجريبية</span>
+                  </div>
+                  <p className="text-sm text-amber-600 dark:text-amber-400 mt-1">
+                    ميزة النسخ الاحتياطي غير متاحة في النسخة التجريبية. للحصول على الميزة كاملة، يرجى الاشتراك.
+                  </p>
+                </Card>
+              )}
+
               {/* Export Section */}
               <Card className="p-6 border-green-200 dark:border-green-800">
                 <div className="flex items-center gap-2 mb-4">
@@ -1019,7 +1040,21 @@ const Settings = () => {
                   احفظ نسخة احتياطية كاملة من جميع بيانات النظام (منتجات،
                   فواتير، ورديات، عملاء، إلخ...)
                 </p>
-                <Button onClick={handleExportData} className="gap-2">
+                <Button
+                  onClick={() => {
+                    if (isDemoMode()) {
+                      toast({
+                        title: "غير متاح في النسخة التجريبية",
+                        description: "ميزة تصدير البيانات غير متاحة في النسخة التجريبية. للحصول على الميزة كاملة، يرجى الاشتراك.",
+                        variant: "destructive",
+                      });
+                      return;
+                    }
+                    handleExportData();
+                  }}
+                  className="gap-2"
+                  disabled={isDemoMode()}
+                >
                   <FileJson className="h-4 w-4" />
                   تحميل النسخة الاحتياطية (JSON)
                 </Button>
@@ -1051,7 +1086,16 @@ const Settings = () => {
                       id="backup-file"
                       type="file"
                       accept=".json"
+                      disabled={isDemoMode()}
                       onChange={(e) => {
+                        if (isDemoMode()) {
+                          toast({
+                            title: "غير متاح في النسخة التجريبية",
+                            description: "ميزة استيراد البيانات غير متاحة في النسخة التجريبية. للحصول على الميزة كاملة، يرجى الاشتراك.",
+                            variant: "destructive",
+                          });
+                          return;
+                        }
                         const file = e.target.files?.[0];
                         if (file) handleImportData(file);
                       }}
@@ -1078,7 +1122,16 @@ const Settings = () => {
                     <Input
                       id="delete-before-date"
                       type="date"
+                      disabled={isDemoMode()}
                       onChange={(e) => {
+                        if (isDemoMode()) {
+                          toast({
+                            title: "غير متاح في النسخة التجريبية",
+                            description: "ميزة حذف البيانات غير متاحة في النسخة التجريبية.",
+                            variant: "destructive",
+                          });
+                          return;
+                        }
                         if (e.target.value) {
                           handleDeleteOldShifts(e.target.value);
                         }
@@ -1104,9 +1157,20 @@ const Settings = () => {
                     جديدة.
                   </p>
                   <Button
-                    onClick={handleResetDatabase}
+                    onClick={() => {
+                      if (isDemoMode()) {
+                        toast({
+                          title: "غير متاح في النسخة التجريبية",
+                          description: "ميزة إعادة تهيئة قاعدة البيانات غير متاحة في النسخة التجريبية.",
+                          variant: "destructive",
+                        });
+                        return;
+                      }
+                      handleResetDatabase();
+                    }}
                     variant="destructive"
                     className="gap-2"
+                    disabled={isDemoMode()}
                   >
                     <Database className="h-4 w-4" />
                     إعادة تهيئة قاعدة البيانات
@@ -1117,7 +1181,7 @@ const Settings = () => {
           </TabsContent>
         </Tabs>
       </div>
-    </div>
+    </div >
   );
 };
 

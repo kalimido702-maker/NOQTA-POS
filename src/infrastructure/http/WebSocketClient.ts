@@ -114,7 +114,17 @@ export class WebSocketClient extends EventEmitter {
   }
 
   private handleMessage(message: WebSocketMessage): void {
-    console.log("Received WebSocket message:", message.type);
+    console.log("Received WebSocket message:", message.type, message.payload);
+
+    // Handle compound types like "sync:update", "sync:change"
+    if (message.type.includes(':')) {
+      // Emit with the full type (e.g., "sync:update")
+      this.emit(message.type, message.payload);
+      // Also emit with the base type (e.g., "sync")
+      const [baseType] = message.type.split(':');
+      this.emit(baseType, message.payload);
+      return;
+    }
 
     switch (message.type) {
       case "pong":
@@ -124,16 +134,21 @@ export class WebSocketClient extends EventEmitter {
         this.emit("sync", message.payload);
         break;
       case "update":
+        // Also emit as sync:update for SmartSyncManager compatibility
         this.emit("update", message.payload);
+        this.emit("sync:update", message.payload);
         break;
       case "delete":
         this.emit("delete", message.payload);
+        this.emit("sync:delete", message.payload);
         break;
       case "notification":
         this.emit("notification", message.payload);
         break;
       default:
         this.emit("message", message);
+        // Emit with the exact type as well
+        this.emit(message.type, message.payload);
     }
   }
 
@@ -166,7 +181,7 @@ export class WebSocketClient extends EventEmitter {
 
     const timeout = Math.min(
       this.config.reconnectInterval *
-        Math.pow(this.config.reconnectDecay, this.reconnectAttempts),
+      Math.pow(this.config.reconnectDecay, this.reconnectAttempts),
       this.config.maxReconnectInterval
     );
 

@@ -467,13 +467,14 @@ const Shifts = () => {
           }}
         />
 
-
-        <ZReportDialog
-          open={isXReportOpen}
-          onOpenChange={setIsXReportOpen}
-          shiftId={currentShift.id}
-          onConfirm={handleCloseShiftFromZReport}
-        />
+        {currentShift && (
+          <ZReportDialog
+            open={isXReportOpen}
+            onOpenChange={setIsXReportOpen}
+            shiftId={currentShift.id}
+            onConfirm={handleCloseShiftFromZReport}
+          />
+        )}
 
         {/* حوار تقرير Z - إغلاق الوردية */}
         {/* <ZReportDialog

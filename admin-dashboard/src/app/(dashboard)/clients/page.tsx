@@ -199,7 +199,6 @@ export default function ClientsPage() {
                                 <TableRow>
                                     <TableHead>التاجر</TableHead>
                                     <TableHead>التواصل</TableHead>
-                                    <TableHead>الخطة</TableHead>
                                     <TableHead>الفروع</TableHead>
                                     <TableHead>التراخيص</TableHead>
                                     <TableHead>الحالة</TableHead>
@@ -216,9 +215,6 @@ export default function ClientsPage() {
                                                 <div>{client.email || '-'}</div>
                                                 <div className="text-muted-foreground">{client.phone || '-'}</div>
                                             </div>
-                                        </TableCell>
-                                        <TableCell>
-                                            <Badge variant="outline">{client.subscriptionPlan || 'Basic'}</Badge>
                                         </TableCell>
                                         <TableCell>
                                             <div className="flex items-center gap-1">

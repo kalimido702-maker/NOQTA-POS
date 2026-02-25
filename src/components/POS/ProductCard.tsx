@@ -54,8 +54,8 @@ export const ProductCard = ({
           </div>
         )}
         {stock === 0 && (
-          <div className="absolute inset-0 bg-black/60 flex items-center justify-center">
-            <span className="text-white font-bold text-lg">نفذت الكمية</span>
+          <div className="absolute top-2 right-2 bg-red-500 text-white px-2 py-1 rounded-md text-xs font-semibold">
+            نفذت الكمية
           </div>
         )}
       </div>
@@ -75,9 +75,8 @@ export const ProductCard = ({
           </div>
           <Button
             onClick={handleAdd}
-            disabled={stock === 0}
             size="sm"
-            className="gap-2 bg-gradient-success hover:shadow-primary"
+            className={`gap-2 ${stock === 0 ? 'bg-orange-500 hover:bg-orange-600' : 'bg-gradient-success hover:shadow-primary'}`}
           >
             <Plus className="h-4 w-4" />
             <span>إضافة</span>
@@ -87,3 +86,4 @@ export const ProductCard = ({
     </Card>
   );
 };
+

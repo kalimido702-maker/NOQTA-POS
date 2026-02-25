@@ -84,9 +84,20 @@ export default defineConfig(({ mode }) => {
     build: {
       outDir: "dist",
       emptyOutDir: true,
+      // Disable source maps in demo mode for protection
+      sourcemap: mode === "demo" ? false : mode !== "production",
       rollupOptions: {
         external: isElectron ? [] : undefined,
       },
+      // Extra minification in demo mode
+      minify: mode === "demo" ? "terser" : "esbuild",
+      terserOptions: mode === "demo" ? {
+        compress: {
+          drop_console: true,
+          drop_debugger: true,
+        },
+        mangle: true,
+      } : undefined,
     },
   };
 });

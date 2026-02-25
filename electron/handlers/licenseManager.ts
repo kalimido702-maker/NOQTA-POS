@@ -66,6 +66,9 @@ interface EncryptedData {
 
 // ==================== Hardware Fingerprint ====================
 
+// Cache the device ID to ensure consistency within a session
+let cachedDeviceId: string | null = null;
+
 /**
  * الحصول على معلومات الـ Hardware الفريدة للجهاز
  */
@@ -101,13 +104,14 @@ function getHardwareInfo(): HardwareInfo {
     cpuId = os.cpus()[0]?.model || "unknown";
   }
 
-  // MAC Address
+  // MAC Address - use stable interface only
   let macAddress = "";
   const networkInterfaces = os.networkInterfaces();
-  for (const name of Object.keys(networkInterfaces)) {
-    const interfaces = networkInterfaces[name];
-    if (interfaces) {
-      for (const iface of interfaces) {
+  // Prefer en0 on Mac (built-in interface)
+  const preferredInterfaces = ["en0", "eth0", "Ethernet", "Wi-Fi"];
+  for (const preferred of preferredInterfaces) {
+    if (networkInterfaces[preferred]) {
+      for (const iface of networkInterfaces[preferred]!) {
         if (!iface.internal && iface.mac && iface.mac !== "00:00:00:00:00:00") {
           macAddress = iface.mac;
           break;
@@ -116,8 +120,23 @@ function getHardwareInfo(): HardwareInfo {
     }
     if (macAddress) break;
   }
+  // Fallback to any interface
+  if (!macAddress) {
+    for (const name of Object.keys(networkInterfaces)) {
+      const interfaces = networkInterfaces[name];
+      if (interfaces) {
+        for (const iface of interfaces) {
+          if (!iface.internal && iface.mac && iface.mac !== "00:00:00:00:00:00") {
+            macAddress = iface.mac;
+            break;
+          }
+        }
+      }
+      if (macAddress) break;
+    }
+  }
 
-  // Disk Serial
+  // Disk Serial / Hardware UUID
   let diskSerial = "";
   try {
     if (process.platform === "win32") {
@@ -151,22 +170,123 @@ function getHardwareInfo(): HardwareInfo {
 
 /**
  * توليد بصمة فريدة للجهاز (Device ID)
+ * على Mac: نستخدم Hardware UUID فقط لأنه ثابت
+ * على Windows: نستخدم CPU ID + Disk Serial
+ * 
+ * IMPORTANT: Device ID is persisted to file to prevent changes after power outages
  */
 function generateDeviceId(): string {
-  const hw = getHardwareInfo();
-  const rawFingerprint = `${hw.cpuId}|${hw.macAddress}|${hw.diskSerial}|${hw.platform}`;
+  // Return cached ID if available (in-memory cache)
+  if (cachedDeviceId) {
+    return cachedDeviceId;
+  }
+
+  // Try to read persisted Device ID from file first
+  const deviceIdFilePath = path.join(
+    app.getPath("userData"),
+    ".device_id"
+  );
+
+  try {
+    if (fs.existsSync(deviceIdFilePath)) {
+      const savedId = fs.readFileSync(deviceIdFilePath, "utf8").trim();
+      if (savedId && savedId.length > 10) {
+        console.log("📱 Using persisted Device ID from file");
+        cachedDeviceId = savedId;
+        return cachedDeviceId;
+      }
+    }
+  } catch (e) {
+    console.warn("📱 Could not read persisted Device ID:", e);
+  }
+
+  // Generate new Device ID if none exists
+  let rawFingerprint = "";
+
+  if (process.platform === "darwin") {
+    // على Mac، نستخدم Hardware UUID فقط - أكثر استقراراً
+    try {
+      const hardwareUUID = execSync(
+        "system_profiler SPHardwareDataType | awk '/Hardware UUID/ { print $3 }'",
+        { encoding: "utf8" }
+      ).trim();
+      rawFingerprint = hardwareUUID;
+      console.log("📱 Generated Device ID using Hardware UUID");
+    } catch (e) {
+      // Fallback
+      const hw = getHardwareInfo();
+      rawFingerprint = `${hw.cpuId}|${hw.diskSerial}|${hw.platform}`;
+      console.log("📱 Generated Device ID using fallback hardware info");
+    }
+  } else if (process.platform === "win32") {
+    // Windows: استخدام WMIC بشكل أكثر استقراراً
+    try {
+      // Try to get motherboard serial first (most stable)
+      let boardSerial = "";
+      try {
+        boardSerial = execSync("wmic baseboard get serialnumber", { encoding: "utf8" })
+          .split("\n")[1]?.trim() || "";
+      } catch { }
+
+      // Get BIOS serial (also stable)
+      let biosSerial = "";
+      try {
+        biosSerial = execSync("wmic bios get serialnumber", { encoding: "utf8" })
+          .split("\n")[1]?.trim() || "";
+      } catch { }
+
+      // Get CPU ID
+      let cpuId = "";
+      try {
+        cpuId = execSync("wmic cpu get processorid", { encoding: "utf8" })
+          .split("\n")[1]?.trim() || "";
+      } catch { }
+
+      // Use the most stable combination available
+      if (boardSerial && boardSerial !== "To be filled by O.E.M.") {
+        rawFingerprint = boardSerial;
+      } else if (biosSerial && biosSerial !== "To be filled by O.E.M.") {
+        rawFingerprint = biosSerial;
+      } else if (cpuId) {
+        rawFingerprint = cpuId;
+      } else {
+        // Last resort: use user/hostname
+        rawFingerprint = `${os.hostname()}-${os.userInfo().username}-${process.arch}`;
+      }
+
+      console.log("📱 Generated Device ID using Windows hardware info");
+    } catch (e) {
+      // Ultimate fallback
+      rawFingerprint = `${os.hostname()}-${os.userInfo().username}-${process.arch}`;
+      console.warn("📱 Using fallback Device ID generation");
+    }
+  } else {
+    // Linux: استخدام عدة عوامل
+    const hw = getHardwareInfo();
+    rawFingerprint = `${hw.cpuId}|${hw.diskSerial}|${hw.platform}`;
+  }
 
   // تشفير البصمة بـ SHA-256
   const hash = crypto.createHash("sha256").update(rawFingerprint).digest("hex");
 
   // تنسيق البصمة على شكل مجموعات (مثل: XXXX-XXXX-XXXX-XXXX)
-  return (
+  cachedDeviceId = (
     hash
       .substring(0, 32)
       .toUpperCase()
       .match(/.{1,8}/g)
       ?.join("-") || hash.substring(0, 32)
   );
+
+  // Persist to file for future use (prevents changes after restarts/power outages)
+  try {
+    fs.writeFileSync(deviceIdFilePath, cachedDeviceId, "utf8");
+    console.log("📱 Device ID persisted to file:", cachedDeviceId);
+  } catch (e) {
+    console.warn("📱 Could not persist Device ID:", e);
+  }
+
+  return cachedDeviceId;
 }
 
 // ==================== Online License Validation ====================
@@ -190,6 +310,8 @@ interface ServerLicenseResponse {
   enableSync?: boolean;
   enableOfflineMode?: boolean;
   autoUpdate?: boolean;
+  // Package features
+  features?: string[];
 }
 
 /**
@@ -422,18 +544,23 @@ function saveLicenseData(data: LicenseData): boolean {
 function loadLicenseData(): LicenseData | null {
   try {
     const filePath = getLicenseFilePath();
+    console.log("📂 License file path:", filePath);
 
     if (!fs.existsSync(filePath)) {
+      console.log("📂 License file does not exist");
       return null;
     }
 
+    console.log("📂 License file exists, reading...");
     const fileContent = fs.readFileSync(filePath, "utf8");
     const encrypted: EncryptedData = JSON.parse(fileContent);
     const decrypted = decryptData(encrypted);
 
-    return JSON.parse(decrypted) as LicenseData;
+    const data = JSON.parse(decrypted) as LicenseData;
+    console.log("✅ License data loaded successfully:", data.licenseKey);
+    return data;
   } catch (error) {
-    console.error("Error loading license:", error);
+    console.error("❌ Error loading license:", error);
     return null;
   }
 }
@@ -530,9 +657,13 @@ async function verifyLicense(): Promise<{
   message: string;
   data?: LicenseData;
 }> {
+  console.log("🔐 verifyLicense called...");
+
   const licenseData = loadLicenseData();
+  console.log("📁 Local license data:", licenseData ? "Found" : "Not found");
 
   if (!licenseData) {
+    console.log("❌ No local license file found");
     return {
       valid: false,
       message: "لم يتم العثور على ترخيص. يرجى تفعيل التطبيق.",
@@ -541,18 +672,26 @@ async function verifyLicense(): Promise<{
 
   // التحقق من Device ID
   const currentDeviceId = generateDeviceId();
+  console.log("🔑 Checking Device ID...");
+  console.log("   Current:", currentDeviceId);
+  console.log("   License:", licenseData.deviceId);
+
   if (licenseData.deviceId !== currentDeviceId) {
+    console.log("❌ Device ID mismatch!");
     return {
       valid: false,
       message:
         "هذا الترخيص مسجل على جهاز آخر. يرجى التواصل مع الدعم الفني للحصول على ترخيص جديد.",
     };
   }
+  console.log("✅ Device ID matches");
 
   // التحقق من تاريخ الانتهاء (إذا موجود)
   if (licenseData.expiryDate) {
     const expiryDate = new Date(licenseData.expiryDate);
+    console.log("📅 Checking expiry date:", expiryDate.toISOString());
     if (new Date() > expiryDate) {
+      console.log("❌ License expired!");
       return {
         valid: false,
         message: `انتهت صلاحية الترخيص في ${expiryDate.toLocaleDateString(
@@ -560,6 +699,7 @@ async function verifyLicense(): Promise<{
         )}. يرجى تجديد الاشتراك.`,
       };
     }
+    console.log("✅ License not expired");
   }
 
   // التحقق من السيرفر - دائماً عند فتح التطبيق (لتجديد syncToken)
@@ -570,6 +710,7 @@ async function verifyLicense(): Promise<{
         licenseData.licenseKey,
         currentDeviceId
       );
+      console.log("🌐 Server result:", JSON.stringify(serverResult, null, 2));
 
       if (serverResult.success && serverResult.valid === false) {
         // المفتاح غير صالح أو مُلغى من السيرفر - نحذف الملف المحلي
@@ -613,6 +754,11 @@ async function verifyLicense(): Promise<{
         }
         if (serverResult.autoUpdate !== undefined) {
           licenseData.autoUpdate = serverResult.autoUpdate;
+        }
+        // Update package features
+        if (serverResult.features !== undefined) {
+          licenseData.features = serverResult.features;
+          console.log("✅ Package features updated from server:", serverResult.features);
         }
 
         saveLicenseData(licenseData);
@@ -678,6 +824,8 @@ async function activateLicense(
   let enableSync: boolean = true;
   let enableOfflineMode: boolean = false;
   let autoUpdate: boolean = true;
+  // Variables to store package features (empty = all features enabled for backward compatibility)
+  let features: string[] = [];
 
   // التحقق من السيرفر المركزي (إذا مفعّل)
   if (USE_ONLINE_VALIDATION) {
@@ -718,6 +866,10 @@ async function activateLicense(
     enableSync = (serverResponse as any).enableSync ?? true;
     enableOfflineMode = (serverResponse as any).enableOfflineMode ?? false;
     autoUpdate = (serverResponse as any).autoUpdate ?? true;
+    // Store package features from server (null = all features enabled)
+    if ((serverResponse as any).features) {
+      features = (serverResponse as any).features as string[];
+    }
   }
 
   // إنشاء بيانات الترخيص
@@ -727,6 +879,7 @@ async function activateLicense(
     activationDate: new Date().toISOString(),
     expiryDate: expiryDate || undefined,
     customerName: customerName || undefined,
+    features: features.length > 0 ? features : undefined, // null means all features enabled
     lastOnlineCheck: new Date().toISOString(),
     serverValidated: USE_ONLINE_VALIDATION,
     // Sync credentials from server
@@ -896,6 +1049,8 @@ export function registerLicenseHandlers() {
         enableSync: result.data.enableSync ?? true,
         enableOfflineMode: result.data.enableOfflineMode ?? false,
         autoUpdate: result.data.autoUpdate ?? true,
+        // Package features (null = all features enabled for backward compatibility)
+        features: result.data.features || null,
       };
     }
     return { success: false, message: result.message };

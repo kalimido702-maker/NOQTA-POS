@@ -65,11 +65,15 @@ export default function LicensesPage() {
     // Clients for dropdown
     const [clients, setClients] = useState<{ id: string; name: string }[]>([]);
 
+    // Packages for dropdown
+    const [packages, setPackages] = useState<{ id: string; name: string; nameAr: string }[]>([]);
+
     // Create license dialog state
     const [showCreateDialog, setShowCreateDialog] = useState(false);
     const [isCreating, setIsCreating] = useState(false);
     const [newLicense, setNewLicense] = useState({
         clientId: '',
+        packageId: '',
         expiresAt: '',
         maxDevices: 1,
         notes: '',
@@ -91,8 +95,20 @@ export default function LicensesPage() {
         }
     };
 
+    // Fetch packages for dropdown
+    const fetchPackages = async () => {
+        try {
+            const res = await api.get('/packages');
+            const rawData = res.data.packages || res.data.data || [];
+            setPackages(rawData.map((p: any) => ({ id: p.id, name: p.name, nameAr: p.name_ar || p.nameAr || p.name })));
+        } catch (error) {
+            console.error('Error fetching packages:', error);
+        }
+    };
+
     useEffect(() => {
         fetchClients();
+        fetchPackages();
     }, []);
 
     const fetchLicenses = async () => {
@@ -201,6 +217,7 @@ export default function LicensesPage() {
 
             await api.post('/licenses', {
                 clientId: newLicense.clientId,
+                packageId: newLicense.packageId || null,
                 expiresAt,
                 maxDevices: newLicense.maxDevices,
                 notes: newLicense.notes || null,
@@ -214,6 +231,7 @@ export default function LicensesPage() {
             setShowCreateDialog(false);
             setNewLicense({
                 clientId: '',
+                packageId: '',
                 expiresAt: '',
                 maxDevices: 1,
                 notes: '',
@@ -425,23 +443,43 @@ export default function LicensesPage() {
                         </DialogDescription>
                     </DialogHeader>
                     <div className="grid gap-4 py-4">
-                        <div className="grid gap-2">
-                            <Label htmlFor="clientId">التاجر *</Label>
-                            <Select
-                                value={newLicense.clientId}
-                                onValueChange={(value) => setNewLicense({ ...newLicense, clientId: value })}
-                            >
-                                <SelectTrigger>
-                                    <SelectValue placeholder="اختر التاجر" />
-                                </SelectTrigger>
-                                <SelectContent>
-                                    {clients.map((client) => (
-                                        <SelectItem key={client.id} value={client.id}>
-                                            {client.name}
-                                        </SelectItem>
-                                    ))}
-                                </SelectContent>
-                            </Select>
+                        <div className="grid grid-cols-2 gap-4">
+                            <div className="grid gap-2">
+                                <Label htmlFor="clientId">التاجر *</Label>
+                                <Select
+                                    value={newLicense.clientId}
+                                    onValueChange={(value) => setNewLicense({ ...newLicense, clientId: value })}
+                                >
+                                    <SelectTrigger>
+                                        <SelectValue placeholder="اختر التاجر" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {clients.map((client) => (
+                                            <SelectItem key={client.id} value={client.id}>
+                                                {client.name}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </div>
+                            <div className="grid gap-2">
+                                <Label htmlFor="packageId">الباقة *</Label>
+                                <Select
+                                    value={newLicense.packageId}
+                                    onValueChange={(value) => setNewLicense({ ...newLicense, packageId: value })}
+                                >
+                                    <SelectTrigger>
+                                        <SelectValue placeholder="اختر الباقة" />
+                                    </SelectTrigger>
+                                    <SelectContent>
+                                        {packages.map((pkg) => (
+                                            <SelectItem key={pkg.id} value={pkg.id}>
+                                                {pkg.nameAr || pkg.name}
+                                            </SelectItem>
+                                        ))}
+                                    </SelectContent>
+                                </Select>
+                            </div>
                         </div>
                         <div className="grid grid-cols-2 gap-4">
                             <div className="grid gap-2">

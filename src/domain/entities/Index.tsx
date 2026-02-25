@@ -28,3 +28,5 @@ export * from "./WhatsApp";
 export * from "./ProductStock";
 export * from "./PendingOrder";
 export * from "./CartItem";
+export * from "./CashTransaction";
+

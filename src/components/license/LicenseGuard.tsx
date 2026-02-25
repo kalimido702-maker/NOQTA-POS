@@ -44,8 +44,27 @@ const LicenseGuard: React.FC<LicenseGuardProps> = ({ children }) => {
       }
     } catch (error: any) {
       console.error("License check error:", error);
+
+      // ⚠️ مهم: في حالة حدوث خطأ (مثل عدم وجود انترنت)
+      // نحاول التحقق من وجود ترخيص محلي
+      if (isElectron) {
+        try {
+          // محاولة الحصول على بيانات الترخيص المحلية
+          const syncData = await window.electronAPI.license.getSyncCredentials();
+          if (syncData?.success && syncData?.syncToken) {
+            // يوجد ترخيص محلي صالح - نسمح بالعمل offline
+            console.log("✅ Found valid local license, allowing offline operation");
+            setStatus("valid");
+            return;
+          }
+        } catch (e) {
+          console.warn("Failed to check local license:", e);
+        }
+      }
+
+      // لا يوجد ترخيص محلي
       setStatus("invalid");
-      setErrorMessage("حدث خطأ أثناء التحقق من الترخيص");
+      setErrorMessage("حدث خطأ أثناء التحقق من الترخيص. تأكد من الاتصال بالإنترنت.");
     }
   };
 

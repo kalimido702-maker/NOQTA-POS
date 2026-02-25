@@ -26,7 +26,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { Plus, Filter } from "lucide-react";
+import { Plus, Filter, Edit, Trash2 } from "lucide-react";
 import { useAuth } from "@/contexts/AuthContext";
 import { useToast } from "@/hooks/use-toast";
 
@@ -37,6 +37,7 @@ const Expenses = () => {
   const [filteredExpenses, setFilteredExpenses] = useState<ExpenseItem[]>([]);
   const [categories, setCategories] = useState<ExpenseCategory[]>([]);
   const [showDialog, setShowDialog] = useState(false);
+  const [editingExpense, setEditingExpense] = useState<ExpenseItem | null>(null);
   const [formData, setFormData] = useState({
     amount: "",
     categoryId: "",
@@ -122,41 +123,83 @@ const Expenses = () => {
         return;
       }
 
-      // Get current active shift - CRITICAL: must exist!
-      const shifts = await db.getAll<any>("shifts");
-      const currentShift = shifts.find((s) => s.status === "active");
-      console.log("currentShift", currentShift);
+      if (editingExpense) {
+        // Edit existing expense
+        const updatedExpense: ExpenseItem = {
+          ...editingExpense,
+          amount: parseFloat(formData.amount),
+          categoryId: category.id,
+          categoryName: category.name,
+          description: formData.description.trim(),
+          notes: formData.notes.trim(),
+        };
 
-      if (!currentShift) {
-        toast({
-          title: "يجب فتح وردية أولاً",
-          description: "لا يمكن إضافة مصروف بدون وردية مفتوحة",
-          variant: "destructive",
-        });
-        return;
+        await db.update("expenseItems", updatedExpense);
+        toast({ title: "تم تحديث المصروف بنجاح" });
+      } else {
+        // Get current active shift - CRITICAL: must exist!
+        const shifts = await db.getAll<any>("shifts");
+        const currentShift = shifts.find((s) => s.status === "active");
+        console.log("currentShift", currentShift);
+
+        if (!currentShift) {
+          toast({
+            title: "يجب فتح وردية أولاً",
+            description: "لا يمكن إضافة مصروف بدون وردية مفتوحة",
+            variant: "destructive",
+          });
+          return;
+        }
+
+        const newExpense: ExpenseItem = {
+          id: Date.now().toString(),
+          amount: parseFloat(formData.amount),
+          categoryId: category.id,
+          categoryName: category.name,
+          description: formData.description.trim(),
+          userId: user?.id || "",
+          userName: user?.username || "",
+          shiftId: currentShift.id,
+          notes: formData.notes.trim(),
+          createdAt: new Date().toISOString(),
+        };
+
+        await db.add("expenseItems", newExpense);
+        toast({ title: "تم إضافة المصروف بنجاح" });
       }
 
-      const newExpense: ExpenseItem = {
-        id: Date.now().toString(),
-        amount: parseFloat(formData.amount),
-        categoryId: category.id,
-        categoryName: category.name,
-        description: formData.description.trim(),
-        userId: user?.id || "",
-        userName: user?.username || "",
-        shiftId: currentShift.id,
-        notes: formData.notes.trim(),
-        createdAt: new Date().toISOString(),
-      };
-
-      await db.add("expenseItems", newExpense);
-      toast({ title: "تم إضافة المصروف بنجاح" });
       await loadData();
       resetForm();
       setShowDialog(false);
     } catch (error) {
       console.error("Error saving expense:", error);
       toast({ title: "حدث خطأ أثناء حفظ المصروف", variant: "destructive" });
+    }
+  };
+
+  const handleEdit = (expense: ExpenseItem) => {
+    setEditingExpense(expense);
+    setFormData({
+      amount: expense.amount.toString(),
+      categoryId: expense.categoryId,
+      description: expense.description,
+      notes: expense.notes || "",
+    });
+    setShowDialog(true);
+  };
+
+  const handleDelete = async (expense: ExpenseItem) => {
+    if (!window.confirm(`هل أنت متأكد من حذف المصروف: ${expense.description}؟`)) {
+      return;
+    }
+
+    try {
+      await db.delete("expenseItems", expense.id);
+      toast({ title: "تم حذف المصروف بنجاح" });
+      await loadData();
+    } catch (error) {
+      console.error("Error deleting expense:", error);
+      toast({ title: "حدث خطأ أثناء حذف المصروف", variant: "destructive" });
     }
   };
 
@@ -167,6 +210,7 @@ const Expenses = () => {
       description: "",
       notes: "",
     });
+    setEditingExpense(null);
   };
 
   const handleCloseDialog = () => {
@@ -326,13 +370,14 @@ const Expenses = () => {
                 <TableHead className="text-right">الوصف</TableHead>
                 <TableHead className="text-right">المستخدم</TableHead>
                 <TableHead className="text-right">ملاحظات</TableHead>
+                <TableHead className="text-right">إجراءات</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {filteredExpenses.length === 0 ? (
                 <TableRow>
                   <TableCell
-                    colSpan={6}
+                    colSpan={7}
                     className="text-center text-gray-500 py-8"
                   >
                     لا توجد مصروفات
@@ -364,6 +409,29 @@ const Expenses = () => {
                     <TableCell className="text-gray-600">
                       {expense.notes || "-"}
                     </TableCell>
+                    <TableCell>
+                      <div className="flex gap-2">
+                        {can("expenses", "edit") && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => handleEdit(expense)}
+                          >
+                            <Edit className="h-4 w-4" />
+                          </Button>
+                        )}
+                        {can("expenses", "delete") && (
+                          <Button
+                            size="sm"
+                            variant="ghost"
+                            onClick={() => handleDelete(expense)}
+                            className="text-red-600 hover:text-red-700"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
+                        )}
+                      </div>
+                    </TableCell>
                   </TableRow>
                 ))
               )}
@@ -375,7 +443,7 @@ const Expenses = () => {
         <Dialog open={showDialog} onOpenChange={handleCloseDialog}>
           <DialogContent dir="rtl">
             <DialogHeader>
-              <DialogTitle>مصروف جديد</DialogTitle>
+              <DialogTitle>{editingExpense ? "تعديل المصروف" : "مصروف جديد"}</DialogTitle>
             </DialogHeader>
             <form onSubmit={handleSubmit} className="space-y-4">
               <div className="space-y-2">
@@ -456,7 +524,7 @@ const Expenses = () => {
                 >
                   إلغاء
                 </Button>
-                <Button type="submit">إضافة المصروف</Button>
+                <Button type="submit">{editingExpense ? "حفظ التعديلات" : "إضافة المصروف"}</Button>
               </div>
             </form>
           </DialogContent>

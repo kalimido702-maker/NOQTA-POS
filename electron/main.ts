@@ -12,6 +12,7 @@ import {
   initAutoUpdater,
   registerAutoUpdaterHandlers,
 } from "./handlers/autoUpdater.js";
+import { registerPrinterHandlers } from "./handlers/printerHandler.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -137,6 +138,8 @@ if (!gotTheLock) {
     registerWhatsAppHandlers();
     // Register Auto-Update IPC handlers
     registerAutoUpdaterHandlers();
+    // Register Printer IPC handlers
+    registerPrinterHandlers();
     // Create main window
     createWindow();
     // Initialize auto-updater with main window (only in production)
@@ -182,93 +185,6 @@ if (!gotTheLock) {
     return app.getPath("userData");
   });
 
-  // ==================== Printer Handlers ====================
-
-  // Get available printers
-  ipcMain.handle("printer:get-printers", async () => {
-    try {
-      if (!mainWindow) return [];
-      // Use webContents.getPrintersAsync() for Electron v28+
-      const printers = await mainWindow.webContents.getPrintersAsync();
-      return printers.map((printer: any) => ({
-        name: printer.name,
-        displayName: printer.displayName,
-        description: printer.description,
-        status: printer.status,
-        isDefault: printer.isDefault,
-        options: printer.options,
-      }));
-    } catch (error) {
-      console.error("Error getting printers:", error);
-      return [];
-    }
-  });
-
-  // Print thermal receipt
-  ipcMain.handle(
-    "printer:print-thermal",
-    async (_event, htmlContent: string, options: any) => {
-      try {
-        if (!mainWindow) {
-          throw new Error("Main window not available");
-        }
-
-        // Create hidden window for printing
-        const printWindow = new BrowserWindow({
-          show: false,
-          webPreferences: {
-            nodeIntegration: false,
-            contextIsolation: true,
-          },
-        });
-
-        // Load HTML content
-        await printWindow.loadURL(
-          `data:text/html;charset=utf-8,${encodeURIComponent(htmlContent)}`
-        );
-
-        // Wait for content to load
-        await new Promise((resolve) => setTimeout(resolve, 500));
-
-        // Print configuration
-        const printOptions: any = {
-          silent: true,
-          printBackground: true,
-          color: false,
-          margins: {
-            marginType: "none",
-          },
-          landscape: false,
-          scaleFactor: 100,
-          pageSize: {
-            width: (options?.paperWidth || 80) * 1000, // Convert mm to microns
-            height: 297000, // A4 height in microns
-          },
-        };
-
-        // Set printer name if specified
-        if (options?.printer) {
-          printOptions.deviceName = options.printer;
-        }
-
-        // Set copies
-        if (options?.copies) {
-          printOptions.copies = options.copies;
-        }
-
-        // Execute print
-        await printWindow.webContents.print(printOptions);
-
-        // Close print window
-        printWindow.close();
-
-        return { success: true };
-      } catch (error) {
-        console.error("Print error:", error);
-        throw error;
-      }
-    }
-  );
 
   // ==================== File Save Dialog ====================
 

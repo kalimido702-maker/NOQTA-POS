@@ -60,8 +60,102 @@ export const POSHeader = () => {
   const [zReportOpen, setZReportOpen] = useState(false);
   const [dailySummaryDialogOpen, setDailySummaryDialogOpen] = useState(false);
   const [dailySummary, setDailySummary] = useState<any>(null);
+  // المميزات المفعلة من الباقة (null = كل المميزات متاحة)
+  const [enabledFeatures, setEnabledFeatures] = useState<string[] | null>(null);
 
   const storeName = getSetting("storeName") || "نظام نقاط البيع";
+
+  // mapping من المسار للميزة
+  const pathToFeature: Record<string, string> = {
+    "/": "pos",
+    "/customers": "customers",
+    "/invoices": "invoices",
+    "/reports": "reports",
+    "/inventory": "inventory",
+    "/product-categories": "categories",
+    "/suppliers": "suppliers",
+    "/purchases": "purchases",
+    "/employees": "employees",
+    "/employee-advances": "employee_advances",
+    "/employee-deductions": "employee_deductions",
+    "/promotions": "promotions",
+    "/installments": "installments",
+    "/credit": "credit",
+    "/deposit-sources": "deposit_sources",
+    "/deposits": "deposits",
+    "/expense-categories": "expense_categories",
+    "/expenses": "expenses",
+    "/shifts": "shifts",
+    "/sales-returns": "sales_returns",
+    "/purchase-returns": "purchase_returns",
+    "/restaurant": "restaurant",
+    "/whatsapp-management": "whatsapp",
+    "/whatsapp-campaigns": "whatsapp_campaigns",
+    "/settings": "settings",
+    "/roles-permissions": "roles_permissions",
+    "/units": "settings", // الوحدات جزء من الإعدادات
+    "/price-types": "settings", // أنواع الأسعار جزء من الإعدادات
+    "/payment-methods": "settings", // طرق الدفع جزء من الإعدادات
+  };
+
+  // التحقق من أن الميزة مفعلة لهذا المسار
+  const isFeatureEnabled = (path: string): boolean => {
+    // إذا enabledFeatures = null فكل المميزات متاحة (backward compatibility)
+    if (enabledFeatures === null) return true;
+    if (enabledFeatures.length === 0) return true;
+
+    const featureId = pathToFeature[path];
+    if (!featureId) return true; // مسار مش معروف = متاح
+
+    return enabledFeatures.includes(featureId);
+  };
+
+  // تحميل المميزات المفعلة من localStorage
+  useEffect(() => {
+    const loadFeatures = async () => {
+      console.log('[POSHeader] Loading package features...');
+
+      // محاولة الحصول على المميزات من Electron API
+      if ((window as any).electronAPI?.license?.getSyncCredentials) {
+        try {
+          const result = await (window as any).electronAPI.license.getSyncCredentials();
+          console.log('[POSHeader] getSyncCredentials result:', result);
+
+          if (result?.success && result?.features) {
+            console.log('[POSHeader] ✅ Features from license:', result.features);
+            setEnabledFeatures(result.features);
+            localStorage.setItem('packageFeatures', JSON.stringify(result.features));
+          } else if (result?.success && !result?.features) {
+            console.log('[POSHeader] ⚠️ No features in license response - all features enabled');
+            // جرب قراءة من localStorage
+            const stored = localStorage.getItem('packageFeatures');
+            if (stored) {
+              console.log('[POSHeader] Using localStorage features:', stored);
+              setEnabledFeatures(JSON.parse(stored));
+            }
+          } else {
+            console.log('[POSHeader] License check failed:', result?.message);
+          }
+        } catch (e) {
+          console.warn('[POSHeader] Failed to load features:', e);
+        }
+      } else {
+        console.log('[POSHeader] Not in Electron, checking localStorage...');
+        // في الويب اقرأ من localStorage
+        const stored = localStorage.getItem('packageFeatures');
+        if (stored) {
+          try {
+            console.log('[POSHeader] Features from localStorage:', stored);
+            setEnabledFeatures(JSON.parse(stored));
+          } catch (e) {
+            console.warn('[POSHeader] Invalid features in localStorage');
+          }
+        }
+      }
+    };
+
+    loadFeatures();
+  }, []);
 
   // حذفنا useEffect و loadCurrentShift لأننا بنستخدم ShiftContext
 
@@ -278,6 +372,12 @@ export const POSHeader = () => {
           name: "التقارير",
           icon: FileText,
           path: "/reports",
+          check: () => can("reports", "view"),
+        },
+        {
+          name: "التحليلات",
+          icon: TrendingUp,
+          path: "/analytics",
           check: () => can("reports", "view"),
         },
       ],
@@ -535,14 +635,14 @@ export const POSHeader = () => {
             </Button>
           )}
 
-          <Button
+          {/* <Button
             variant="ghost"
             onClick={() => setMenuOpen(true)}
             className="gap-2 text-primary-foreground hover:text-primary-foreground"
           >
             <Menu className="h-5 w-5" />
             القائمة
-          </Button>
+          </Button> */}
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
@@ -596,9 +696,9 @@ export const POSHeader = () => {
 
           <div className="space-y-6 py-4">
             {menuItems.map((section, idx) => {
-              // Filter items based on permissions
+              // Filter items based on permissions AND package features
               const visibleItems = section.items.filter(
-                (item) => !item.check || item.check()
+                (item) => (!item.check || item.check()) && isFeatureEnabled(item.path)
               );
 
               // Don't show section if no items are visible
@@ -778,8 +878,8 @@ export const POSHeader = () => {
                 </div>
               </div>
 
-              {/* Expenses & Returns */}
-              <div className="grid grid-cols-2 gap-3">
+              {/* Expenses & Returns & Credit */}
+              <div className="grid grid-cols-3 gap-3">
                 <div className="bg-red-50 border border-red-200 rounded-lg p-4">
                   <h3 className="font-semibold mb-2 text-red-900 text-sm">
                     📤 المصروفات
@@ -796,28 +896,89 @@ export const POSHeader = () => {
                     {dailySummary.totalReturns.toFixed(2)} جنيه
                   </p>
                 </div>
+                <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4">
+                  <h3 className="font-semibold mb-2 text-yellow-900 text-sm">
+                    📅 الآجل ({dailySummary.creditInvoiceCount || 0} فاتورة)
+                  </h3>
+                  <p className="text-xl font-bold text-yellow-600">
+                    {(dailySummary.totalCredit || 0).toFixed(2)} جنيه
+                  </p>
+                  <p className="text-xs text-yellow-700 mt-1">غير محصّل</p>
+                </div>
+                {/* تسديدات الآجل المستلمة */}
+                {(dailySummary.creditPaymentsReceived || 0) > 0 && (
+                  <div className="bg-teal-50 border border-teal-200 rounded-lg p-4">
+                    <h3 className="font-semibold mb-2 text-teal-900 text-sm">
+                      💰 تسديدات آجل مستلمة
+                    </h3>
+                    <p className="text-xl font-bold text-teal-600">
+                      {(dailySummary.creditPaymentsReceived || 0).toFixed(2)} جنيه
+                    </p>
+                    <p className="text-xs text-teal-700 mt-1">تحصيل اليوم</p>
+                  </div>
+                )}
               </div>
 
-              {/* Net Profit */}
+              {/* Returns Breakdown */}
+              {(dailySummary.cashReturns > 0 || dailySummary.creditReturns > 0) && (
+                <div className="grid grid-cols-2 gap-3">
+                  {dailySummary.cashReturns > 0 && (
+                    <div className="bg-red-50 border border-red-200 rounded-lg p-3">
+                      <p className="text-xs text-red-700">مرتجعات نقدية (تخصم من النقدية)</p>
+                      <p className="text-lg font-bold text-red-600">
+                        -{dailySummary.cashReturns.toFixed(2)} جنيه
+                      </p>
+                    </div>
+                  )}
+                  {dailySummary.creditReturns > 0 && (
+                    <div className="bg-gray-50 border border-gray-200 rounded-lg p-3">
+                      <p className="text-xs text-gray-700">مرتجعات آجل (لا تخصم من النقدية)</p>
+                      <p className="text-lg font-bold text-gray-500">
+                        {dailySummary.creditReturns.toFixed(2)} جنيه
+                      </p>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Actual Cash - النقدية الفعلية */}
               <div
-                className={`border-2 rounded-lg p-4 ${dailySummary.netProfit >= 0
+                className={`border-2 rounded-lg p-4 ${(dailySummary.actualCash ?? dailySummary.netProfit) >= 0
                   ? "bg-emerald-50 border-emerald-400"
                   : "bg-red-50 border-red-400"
                   }`}
               >
                 <h3 className="font-semibold mb-2 text-center">
-                  {dailySummary.netProfit >= 0 ? "✅ صافي الربح" : "⚠️ الخسارة"}
+                  {(dailySummary.actualCash ?? dailySummary.netProfit) >= 0 ? "✅ النقدية الفعلية" : "⚠️ النقدية الفعلية"}
                 </h3>
                 <p
-                  className={`text-3xl font-bold text-center ${dailySummary.netProfit >= 0
+                  className={`text-3xl font-bold text-center ${(dailySummary.actualCash ?? dailySummary.netProfit) >= 0
                     ? "text-emerald-600"
                     : "text-red-600"
                     }`}
                 >
-                  {dailySummary.netProfit.toFixed(2)} جنيه
+                  {(dailySummary.actualCash ?? dailySummary.netProfit).toFixed(2)} جنيه
                 </p>
                 <p className="text-xs text-center text-muted-foreground mt-2">
-                  (المبيعات - المصروفات - المرتجعات)
+                  (المبيعات النقدية - المرتجعات النقدية - المصروفات + تسديدات الآجل)
+                </p>
+              </div>
+
+              {/* Net Profit - صافي الربح */}
+              <div
+                className={`border rounded-lg p-3 ${dailySummary.netProfit >= 0
+                  ? "bg-blue-50 border-blue-200"
+                  : "bg-red-50 border-red-200"
+                  }`}
+              >
+                <div className="flex justify-between items-center">
+                  <span className="text-sm font-medium">صافي الربح</span>
+                  <span className={`text-lg font-bold ${dailySummary.netProfit >= 0 ? "text-blue-600" : "text-red-600"}`}>
+                    {dailySummary.netProfit.toFixed(2)} جنيه
+                  </span>
+                </div>
+                <p className="text-xs text-muted-foreground mt-1">
+                  (المبيعات - المصروفات - المرتجعات - الآجل غير المحصّل + تسديدات الآجل)
                 </p>
               </div>
             </div>

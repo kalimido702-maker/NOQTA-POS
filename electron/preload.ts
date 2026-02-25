@@ -62,13 +62,6 @@ contextBridge.exposeInMainWorld("electronAPI", {
       ipcRenderer.invoke("whatsapp:is-connected", accountId),
   },
 
-  // Printer APIs
-  printer: {
-    getPrinters: () => ipcRenderer.invoke("printer:get-printers"),
-    print: (html: string, options: any) =>
-      ipcRenderer.invoke("printer:print-thermal", html, options),
-  },
-
   // File System APIs
   file: {
     saveDialog: (options: {
@@ -76,6 +69,40 @@ contextBridge.exposeInMainWorld("electronAPI", {
       filters?: any[];
       content: string;
     }) => ipcRenderer.invoke("file:save-dialog", options),
+  },
+
+  // Printer APIs
+  printer: {
+    getPrinters: () => ipcRenderer.invoke("printer:getPrinters"),
+    print: (data: any[], options: any) =>
+      ipcRenderer.invoke("printer:print", data, options),
+  },
+
+  // Auto-Updater APIs
+  autoUpdater: {
+    checkForUpdates: () => ipcRenderer.invoke("auto-updater:check"),
+    installUpdate: () => ipcRenderer.invoke("auto-updater:install"),
+    getVersion: () => ipcRenderer.invoke("auto-updater:get-version"),
+    // Event listeners
+    onUpdateAvailable: (callback: (info: { version: string; releaseDate: string }) => void) => {
+      ipcRenderer.on("auto-updater:update-available", (_event, data) => callback(data));
+    },
+    onDownloadProgress: (callback: (progress: { percent: number; bytesPerSecond: number; transferred: number; total: number }) => void) => {
+      ipcRenderer.on("auto-updater:update-download-progress", (_event, data) => callback(data));
+    },
+    onUpdateDownloaded: (callback: (info: { version: string; releaseDate: string }) => void) => {
+      ipcRenderer.on("auto-updater:update-downloaded", (_event, data) => callback(data));
+    },
+    onError: (callback: (error: { message: string }) => void) => {
+      ipcRenderer.on("auto-updater:update-error", (_event, data) => callback(data));
+    },
+    // Remove listeners
+    removeAllListeners: () => {
+      ipcRenderer.removeAllListeners("auto-updater:update-available");
+      ipcRenderer.removeAllListeners("auto-updater:update-download-progress");
+      ipcRenderer.removeAllListeners("auto-updater:update-downloaded");
+      ipcRenderer.removeAllListeners("auto-updater:update-error");
+    },
   },
 });
 
@@ -173,19 +200,6 @@ declare global {
         ) => Promise<{ success: boolean; message: string }>;
         isConnected: (accountId: string) => Promise<boolean>;
       };
-      printer: {
-        getPrinters: () => Promise<
-          Array<{
-            name: string;
-            displayName: string;
-            description?: string;
-            status?: number;
-            isDefault?: boolean;
-            options?: any;
-          }>
-        >;
-        print: (html: string, options: any) => Promise<void>;
-      };
       file: {
         saveDialog: (options: {
           defaultPath: string;
@@ -198,6 +212,31 @@ declare global {
           fileName?: string;
           error?: string;
         }>;
+      };
+      printer: {
+        getPrinters: () => Promise<
+          Array<{
+            name: string;
+            displayName: string;
+            description?: string;
+            status: number;
+            isDefault: boolean;
+          }>
+        >;
+        print: (
+          data: any[],
+          options: any
+        ) => Promise<{ success: boolean; error?: string }>;
+      };
+      autoUpdater: {
+        checkForUpdates: () => Promise<boolean>;
+        installUpdate: () => Promise<void>;
+        getVersion: () => Promise<string>;
+        onUpdateAvailable: (callback: (info: { version: string; releaseDate: string }) => void) => void;
+        onDownloadProgress: (callback: (progress: { percent: number; bytesPerSecond: number; transferred: number; total: number }) => void) => void;
+        onUpdateDownloaded: (callback: (info: { version: string; releaseDate: string }) => void) => void;
+        onError: (callback: (error: { message: string }) => void) => void;
+        removeAllListeners: () => void;
       };
     };
   }

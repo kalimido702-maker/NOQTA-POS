@@ -148,8 +148,8 @@ export async function syncRoutes(server: FastifyInstance) {
   server.get<{ Querystring: PullChangesQuery }>(
     "/pull-changes",
     {
-      // Unprotected in dev so clients can sync without a token
-      preHandler: [],
+      // !! CRITICAL: Must authenticate to get correct client_id and branch_id
+      preHandler: [server.authenticate],
       schema: {
         querystring: {
           type: "object",
@@ -189,9 +189,8 @@ export async function syncRoutes(server: FastifyInstance) {
     ) => {
       try {
         const { since, tables } = request.query;
-        const clientId = Number(request.user?.clientId ?? 1);
-        const branchId = Number(request.user?.branchId ?? 1);
-        const userId = request.user?.userId ?? 0;
+        // Get client_id and branch_id from authenticated user (JWT token)
+        const { clientId, branchId, userId } = request.user!;
 
         logger.info(
           {
