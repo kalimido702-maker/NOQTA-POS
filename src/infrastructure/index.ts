@@ -182,7 +182,9 @@ export async function shutdownInfrastructure(): Promise<void> {
 
   try {
     const syncEngine = getSyncEngine();
-    await syncEngine.stop();
+    if (syncEngine) {
+      await syncEngine.stop();
+    }
 
     const wsClient = getWebSocketClient();
     wsClient.disconnect();

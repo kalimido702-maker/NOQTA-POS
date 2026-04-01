@@ -18,14 +18,7 @@ export function useConflictResolution(
   const [isDialogOpen, setIsDialogOpen] = useState(false);
 
   useEffect(() => {
-    let syncEngine;
-    try {
-      syncEngine = getSyncEngine();
-    } catch (error) {
-      // SyncEngine not initialized yet, skip
-      console.warn("SyncEngine not initialized yet in useConflictResolution");
-      return;
-    }
+    const syncEngine = getSyncEngine();
     if (!syncEngine) return;
 
     // Listen for conflict events from sync engine
@@ -79,13 +72,7 @@ export function useConflictResolution(
 
   const resolveConflict = useCallback(
     async (conflict: ConflictData, resolution: "local" | "server" | "skip") => {
-      let syncEngine;
-      try {
-        syncEngine = getSyncEngine();
-      } catch (error) {
-        console.warn("SyncEngine not available for conflict resolution");
-        return;
-      }
+      const syncEngine = getSyncEngine();
       if (!syncEngine) return;
 
       try {

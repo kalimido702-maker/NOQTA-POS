@@ -1,6 +1,6 @@
 import { IndexedDBRepository } from "./IndexedDBRepository";
 import { IndexedDBClient } from "./IndexedDBClient";
-import { getSyncEngine } from "../sync/SyncEngine";
+import { getSyncEngine, addToPendingQueue } from "../sync/SyncEngine";
 
 /**
  * SyncableRepository - Extends IndexedDBRepository with automatic sync queue integration
@@ -34,19 +34,26 @@ export class SyncableRepository<
 
     // Add to sync queue if sync is enabled
     if (this.enableSync) {
-      try {
-        const syncEngine = getSyncEngine();
-        if (syncEngine) {
+      const syncEngine = getSyncEngine();
+      if (syncEngine) {
+        try {
           await syncEngine.addToQueue(
             this.storeName,
             String(recordWithTimestamp.id),
             "create",
             recordWithTimestamp
           );
+        } catch (error) {
+          console.warn("Failed to add to sync queue:", error);
         }
-      } catch (error) {
-        console.warn("Failed to add to sync queue:", error);
-        // Don't fail the operation if sync queue fails
+      } else {
+        // SyncEngine not ready yet — buffer for later
+        addToPendingQueue(
+          this.storeName,
+          String(recordWithTimestamp.id),
+          "create",
+          recordWithTimestamp
+        );
       }
     }
   }
@@ -66,18 +73,25 @@ export class SyncableRepository<
 
     // Add to sync queue if sync is enabled
     if (this.enableSync) {
-      try {
-        const syncEngine = getSyncEngine();
-        if (syncEngine) {
+      const syncEngine = getSyncEngine();
+      if (syncEngine) {
+        try {
           await syncEngine.addToQueue(
             this.storeName,
             String(recordWithTimestamp.id),
             "update",
             recordWithTimestamp
           );
+        } catch (error) {
+          console.warn("Failed to add to sync queue:", error);
         }
-      } catch (error) {
-        console.warn("Failed to add to sync queue:", error);
+      } else {
+        addToPendingQueue(
+          this.storeName,
+          String(recordWithTimestamp.id),
+          "update",
+          recordWithTimestamp
+        );
       }
     }
   }
@@ -91,15 +105,17 @@ export class SyncableRepository<
 
     // Add to sync queue if sync is enabled
     if (this.enableSync) {
-      try {
-        const syncEngine = getSyncEngine();
-        if (syncEngine) {
+      const syncEngine = getSyncEngine();
+      if (syncEngine) {
+        try {
           await syncEngine.addToQueue(this.storeName, String(id), "delete", {
             id,
           });
+        } catch (error) {
+          console.warn("Failed to add to sync queue:", error);
         }
-      } catch (error) {
-        console.warn("Failed to add to sync queue:", error);
+      } else {
+        addToPendingQueue(this.storeName, String(id), "delete", { id });
       }
     }
   }
@@ -119,20 +135,24 @@ export class SyncableRepository<
 
     // Add to sync queue if sync is enabled
     if (this.enableSync) {
-      try {
-        const syncEngine = getSyncEngine();
-        if (syncEngine) {
-          for (const item of itemsWithTimestamps) {
+      const syncEngine = getSyncEngine();
+      if (syncEngine) {
+        for (const item of itemsWithTimestamps) {
+          try {
             await syncEngine.addToQueue(
               this.storeName,
               String(item.id),
               "create",
               item
             );
+          } catch (error) {
+            console.warn("Failed to add batch item to sync queue:", error);
           }
         }
-      } catch (error) {
-        console.warn("Failed to add batch to sync queue:", error);
+      } else {
+        for (const item of itemsWithTimestamps) {
+          addToPendingQueue(this.storeName, String(item.id), "create", item);
+        }
       }
     }
   }
@@ -152,20 +172,24 @@ export class SyncableRepository<
 
     // Add to sync queue if sync is enabled
     if (this.enableSync) {
-      try {
-        const syncEngine = getSyncEngine();
-        if (syncEngine) {
-          for (const item of itemsWithTimestamps) {
+      const syncEngine = getSyncEngine();
+      if (syncEngine) {
+        for (const item of itemsWithTimestamps) {
+          try {
             await syncEngine.addToQueue(
               this.storeName,
               String(item.id),
               "update",
               item
             );
+          } catch (error) {
+            console.warn("Failed to add batch item to sync queue:", error);
           }
         }
-      } catch (error) {
-        console.warn("Failed to add batch to sync queue:", error);
+      } else {
+        for (const item of itemsWithTimestamps) {
+          addToPendingQueue(this.storeName, String(item.id), "update", item);
+        }
       }
     }
   }

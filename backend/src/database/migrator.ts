@@ -17,7 +17,58 @@ const migrations: Migration[] = [
     name: "001_initial_schema",
     path: join(__dirname, "migrations", "001_initial_schema.sql"),
   },
-  // Add more migrations here
+  {
+    name: "002_entity_tables",
+    path: join(__dirname, "migrations", "002_entity_tables.sql"),
+  },
+  {
+    name: "003_admin_tables",
+    path: join(__dirname, "migrations", "003_admin_tables.sql"),
+  },
+  {
+    name: "004_license_sync_settings",
+    path: join(__dirname, "migrations", "004_license_sync_settings.sql"),
+  },
+  {
+    name: "005_app_versions",
+    path: join(__dirname, "migrations", "005_app_versions.sql"),
+  },
+  {
+    name: "006_settings_sync_columns",
+    path: join(__dirname, "migrations", "006_settings_sync_columns.sql"),
+  },
+  {
+    name: "007_invoice_items_sync_columns",
+    path: join(__dirname, "migrations", "007_invoice_items_sync_columns.sql"),
+  },
+  {
+    name: "008_fix_invoice_items_client_id",
+    path: join(__dirname, "migrations", "008_fix_invoice_items_client_id.sql"),
+  },
+  {
+    name: "009_fix_product_units_id_size",
+    path: join(__dirname, "migrations", "009_fix_product_units_id_size.sql"),
+  },
+  {
+    name: "010_packages_system",
+    path: join(__dirname, "migrations", "010_packages_system.sql"),
+  },
+  {
+    name: "011_license_devices",
+    path: join(__dirname, "migrations", "011_license_devices.sql"),
+  },
+  {
+    name: "012_add_units_per_carton",
+    path: join(__dirname, "migrations", "012_add_units_per_carton.sql"),
+  },
+  {
+    name: "013_fix_compound_id_sizes",
+    path: join(__dirname, "migrations", "013_fix_compound_id_sizes.sql"),
+  },
+  {
+    name: "014_fix_entity_id_sizes",
+    path: join(__dirname, "migrations", "014_fix_entity_id_sizes.sql"),
+  },
 ];
 
 export async function runMigrations(): Promise<void> {
@@ -61,7 +112,25 @@ export async function runMigrations(): Promise<void> {
           if (statement.toLowerCase().includes("insert into migrations")) {
             continue; // Skip migration record from SQL file
           }
-          await connection.query(statement);
+          try {
+            await connection.query(statement);
+          } catch (stmtError: any) {
+            // Tolerate "already exists" type errors — these happen when 
+            // schema changes were applied manually before being tracked
+            const tolerableErrors = [
+              1060, // ER_DUP_FIELDNAME - Duplicate column name
+              1061, // ER_DUP_KEYNAME - Duplicate key name
+              1062, // ER_DUP_ENTRY - Duplicate entry
+              1068, // ER_MULTIPLE_PRI_KEY - Multiple primary key
+              1050, // ER_TABLE_EXISTS_ERROR - Table already exists
+              1091, // ER_CANT_DROP_FIELD_OR_KEY - Can't DROP; check column/key exists
+            ];
+            if (tolerableErrors.includes(stmtError.errno)) {
+              logger.warn(`⚠️  Skipping (already applied): ${stmtError.sqlMessage}`);
+            } else {
+              throw stmtError; // Re-throw actual errors
+            }
+          }
         }
 
         // Record migration
