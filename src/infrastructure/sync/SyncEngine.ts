@@ -173,8 +173,8 @@ export class SyncEngine extends EventEmitter {
       this.isProcessing = true;
       this.setStatus(SyncStatus.SYNCING);
 
+      // Only process the local queue — SmartSyncManager handles pull separately
       await this.processQueue();
-      await this.pullFromServer();
 
       this.stats.lastSyncTime = Date.now();
       this.setStatus(SyncStatus.IDLE);
@@ -444,6 +444,47 @@ export class SyncEngine extends EventEmitter {
 // Singleton instance
 let syncEngineInstance: SyncEngine | null = null;
 
+// Buffer for sync items added before SyncEngine is initialized
+const pendingSyncItems: Array<{
+  table: string;
+  recordId: string;
+  operation: "create" | "update" | "delete";
+  data: any;
+}> = [];
+
+/**
+ * Add an item to the pending buffer (used when SyncEngine is not yet ready)
+ */
+export function addToPendingQueue(
+  table: string,
+  recordId: string,
+  operation: "create" | "update" | "delete",
+  data: any
+): void {
+  pendingSyncItems.push({ table, recordId, operation, data });
+  console.log(`[SyncEngine] Buffered pending item: ${table}/${recordId} (${operation}). Buffer size: ${pendingSyncItems.length}`);
+}
+
+/**
+ * Flush all pending items into the SyncEngine queue
+ */
+async function flushPendingItems(engine: SyncEngine): Promise<void> {
+  if (pendingSyncItems.length === 0) return;
+
+  console.log(`[SyncEngine] Flushing ${pendingSyncItems.length} pending items to sync queue...`);
+  const items = [...pendingSyncItems];
+  pendingSyncItems.length = 0; // Clear buffer
+
+  for (const item of items) {
+    try {
+      await engine.addToQueue(item.table, item.recordId, item.operation, item.data);
+    } catch (error) {
+      console.warn(`[SyncEngine] Failed to flush pending item ${item.table}/${item.recordId}:`, error);
+    }
+  }
+  console.log(`[SyncEngine] ✅ Flushed ${items.length} pending items`);
+}
+
 export async function createSyncEngine(
   config?: SyncConfig
 ): Promise<SyncEngine> {
@@ -452,12 +493,17 @@ export async function createSyncEngine(
   const syncQueue = getSyncQueue();
 
   syncEngineInstance = new SyncEngine(httpClient, wsClient, syncQueue, config);
+
+  // Flush any items that were added before the engine was ready
+  await flushPendingItems(syncEngineInstance);
+
   return syncEngineInstance;
 }
 
-export function getSyncEngine(): SyncEngine {
-  if (!syncEngineInstance) {
-    throw new Error("SyncEngine not initialized. Call createSyncEngine first.");
-  }
+/**
+ * Get the SyncEngine instance, or null if not yet initialized.
+ * Returns null instead of throwing to support graceful degradation.
+ */
+export function getSyncEngine(): SyncEngine | null {
   return syncEngineInstance;
 }

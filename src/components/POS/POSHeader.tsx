@@ -46,6 +46,7 @@ import { db, Shift } from "@/shared/lib/indexedDB";
 import { useToast } from "@/hooks/use-toast";
 import { ZReportDialog } from "@/components/dialogs/ZReportDialog";
 import { useShift } from "@/contexts/ShiftContext";
+import { SyncStatusIndicator } from "@/components/sync/SyncStatusIndicator";
 
 export const POSHeader = () => {
   const navigate = useNavigate();
@@ -591,7 +592,8 @@ export const POSHeader = () => {
         </div>
 
         <div className="flex items-center gap-2">
-          {/* Cart Button - للانتقال السريع لصفحة POS */}
+          {/* Sync Status Indicator */}
+          <SyncStatusIndicator />
           {location.pathname !== "/" && (
             <Button
               variant="default"

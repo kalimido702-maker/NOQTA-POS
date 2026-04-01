@@ -52,6 +52,7 @@ export interface SmartSyncConfig {
 type SyncStatus = 'idle' | 'syncing' | 'pulling' | 'pushing' | 'offline' | 'error';
 
 // Syncable tables configuration - all tables that should sync to server
+// Must match backend SyncService SYNCABLE_TABLES
 const SYNCABLE_TABLES = [
     // Core products & inventory
     'products',
@@ -60,10 +61,13 @@ const SYNCABLE_TABLES = [
     'units',
     'price_types',
     'warehouses',
+    'product_stock',
     // People
     'customers',
     'suppliers',
     'employees',
+    'employee_advances',
+    'employee_deductions',
     // Sales
     'invoices',
     'invoice_items',
@@ -72,6 +76,7 @@ const SYNCABLE_TABLES = [
     'purchases',
     'purchase_items',
     'purchase_returns',
+    'purchase_payments',
     // Finance
     'expenses',
     'expense_categories',
@@ -80,8 +85,22 @@ const SYNCABLE_TABLES = [
     'deposit_sources',
     'payments',
     'payment_methods',
+    'cash_movements',
     // Operations
     'shifts',
+    // Restaurant
+    'restaurant_tables',
+    'halls',
+    // Marketing
+    'promotions',
+    // Hardware
+    'printers',
+    'payment_apps',
+    // WhatsApp
+    'whatsapp_accounts',
+    'whatsapp_messages',
+    'whatsapp_campaigns',
+    'whatsapp_tasks',
     // Settings & Audit
     'settings',
     'audit_logs',
@@ -92,14 +111,25 @@ const TABLE_TO_STORE_MAP: Record<string, string> = {
     'product_categories': 'productCategories',
     'product_units': 'productUnits',
     'price_types': 'priceTypes',
+    'product_stock': 'productStock',
     'invoice_items': 'invoiceItems',
     'sales_returns': 'salesReturns',
     'purchase_items': 'purchaseItems',
     'purchase_returns': 'purchaseReturns',
+    'purchase_payments': 'purchasePayments',
     'expense_categories': 'expenseCategories',
     'expense_items': 'expenseItems',
     'deposit_sources': 'depositSources',
     'payment_methods': 'paymentMethods',
+    'cash_movements': 'cashMovements',
+    'employee_advances': 'employeeAdvances',
+    'employee_deductions': 'employeeDeductions',
+    'restaurant_tables': 'restaurantTables',
+    'payment_apps': 'paymentApps',
+    'whatsapp_accounts': 'whatsappAccounts',
+    'whatsapp_messages': 'whatsappMessages',
+    'whatsapp_campaigns': 'whatsappCampaigns',
+    'whatsapp_tasks': 'whatsappTasks',
     'audit_logs': 'auditLogs',
 };
 
