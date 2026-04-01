@@ -71,11 +71,24 @@ contextBridge.exposeInMainWorld("electronAPI", {
     }) => ipcRenderer.invoke("file:save-dialog", options),
   },
 
-  // Printer APIs
+  // Printer APIs — backed by native Go print daemon
   printer: {
-    getPrinters: () => ipcRenderer.invoke("printer:getPrinters"),
-    print: (data: any[], options: any) =>
-      ipcRenderer.invoke("printer:print", data, options),
+    /** List all configured printers */
+    list: () => ipcRenderer.invoke("printer:list"),
+    /** Add or update a printer configuration */
+    add: (config: unknown) => ipcRenderer.invoke("printer:add", config),
+    /** Remove a printer by ID */
+    remove: (printerId: string) => ipcRenderer.invoke("printer:remove", printerId),
+    /** Submit a print job (receipt, label, or raw ESC/POS) */
+    submitJob: (job: unknown) => ipcRenderer.invoke("printer:submitJob", job),
+    /** Get status of a specific job */
+    getJob: (jobId: string) => ipcRenderer.invoke("printer:getJob", jobId),
+    /** List recent jobs */
+    listJobs: () => ipcRenderer.invoke("printer:listJobs"),
+    /** Cancel a pending job */
+    cancelJob: (jobId: string) => ipcRenderer.invoke("printer:cancelJob", jobId),
+    /** Check if the print daemon is running */
+    health: () => ipcRenderer.invoke("printer:health"),
   },
 
   // Auto-Updater APIs

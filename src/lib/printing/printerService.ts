@@ -1,6 +1,13 @@
 /**
- * Printer Service
- * خدمة الطباعة باستخدام window.print
+ * Printer Service — Renderer
+ *
+ * Thermal receipts & labels  →  native Go print daemon (via Electron IPC)
+ * A4 / HTML reports          →  window.print() (Electron WebContents rendering)
+ *
+ * The daemon speaks to the physical printer via:
+ *   - TCP raw socket on port 9100 (ESC/POS — most thermal printers)
+ *   - Windows Spooler WinAPI RAW (USB/shared network on Windows)
+ *   - CUPS lpr -l (USB/network on macOS/Linux)
  */
 
 import type {
@@ -12,9 +19,64 @@ import type {
 } from './types';
 import { getLabelCSS, getReceiptCSS, type ReceiptSize } from './config';
 
-/**
- * الحصول على إعدادات الطباعة من localStorage
- */
+// ─── Electron API detection ──────────────────────────────────────────────────
+
+function isElectron(): boolean {
+  return typeof window !== 'undefined' && !!(window as any).electronAPI?.printer?.submitJob;
+}
+
+// ─── Sleep helper ────────────────────────────────────────────────────────────
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+// ─── Daemon helpers ───────────────────────────────────────────────────────────
+
+async function getDefaultPrinterId(): Promise<string | undefined> {
+  try {
+    const resp = await (window as any).electronAPI.printer.list();
+    if (resp?.ok && Array.isArray(resp.data)) {
+      const def = resp.data.find((p: any) => p.isDefault && p.enabled);
+      if (def) return def.id;
+      const first = resp.data.find((p: any) => p.enabled);
+      if (first) return first.id;
+    }
+  } catch (_) { /* fallback to undefined */ }
+  return undefined;
+}
+
+async function submitAndWait(job: unknown): Promise<PrintResult> {
+  const api = (window as any).electronAPI.printer;
+  let resp: any;
+  try {
+    resp = await api.submitJob(job);
+  } catch (err: any) {
+    return { success: false, error: `Daemon IPC error: ${err.message}` };
+  }
+  if (!resp?.ok) {
+    return { success: false, error: resp?.error ?? 'daemon rejected the job' };
+  }
+  const jobId: string = resp.data?.jobId;
+  if (!jobId) {
+    return { success: false, error: 'daemon did not return a job ID' };
+  }
+  // Poll until done/failed/cancelled (max 30 seconds)
+  const deadline = Date.now() + 30_000;
+  while (Date.now() < deadline) {
+    await sleep(400);
+    let statusResp: any;
+    try { statusResp = await api.getJob(jobId); } catch (_) { continue; }
+    const status: string = statusResp?.data?.status;
+    if (status === 'done')      return { success: true,  message: 'طُبع بنجاح' };
+    if (status === 'failed')    return { success: false, error: statusResp?.data?.error ?? 'طباعة فاشلة' };
+    if (status === 'cancelled') return { success: false, error: 'تم إلغاء أمر الطباعة' };
+  }
+  return { success: false, error: 'انتهت مهلة الانتظار — تحقق من الطابعة' };
+}
+
+// ─── Print settings ──────────────────────────────────────────────────────────
+
 export function getPrintSettings(): { receiptSize: ReceiptSize } {
   try {
     const settings = localStorage.getItem('printSettings');
@@ -40,8 +102,30 @@ export function savePrintSettings(settings: { receiptSize: ReceiptSize }): void 
 
 /**
  * طباعة ملصقات باركود
+ * In Electron → native Go daemon (ESC/POS barcode command)
+ * In browser  → window.print() HTML fallback
  */
 export async function printBarcodeLabels(
+  labels: BarcodeLabelData[],
+  options: BarcodeLabelOptions = {}
+): Promise<PrintResult> {
+  if (isElectron()) {
+    const printerId = await getDefaultPrinterId();
+    const labelData = labels.map((l) => ({
+      productName: l.productName,
+      barcode:     l.barcode,
+      price:       options.showPrice ? (l.price ?? 0) : undefined,
+      currency:    l.currency,
+      copies:      l.copies ?? 1,
+    }));
+    return submitAndWait({ printerId, type: 'label', labelData });
+  }
+  return printBarcodeLabelsHtml(labels, options);
+}
+/**
+ * HTML fallback for barcode labels (browser / A4 / non-daemon path)
+ */
+async function printBarcodeLabelsHtml(
   labels: BarcodeLabelData[],
   options: BarcodeLabelOptions = {}
 ): Promise<PrintResult> {
@@ -267,20 +351,49 @@ function generateInvoiceHTML(data: InvoiceReceiptData, options: InvoiceReceiptOp
 
 /**
  * طباعة فاتورة
+ * In Electron → native Go daemon (ESC/POS direct to thermal printer)
+ * In browser  → window.print() HTML fallback
  */
 export async function printInvoiceReceipt(
   data: InvoiceReceiptData,
   options: InvoiceReceiptOptions = {}
 ): Promise<PrintResult> {
-  // الحصول على حجم الفاتورة من الإعدادات أو من الخيارات
+  if (isElectron()) {
+    const printerId = await getDefaultPrinterId();
+    const receiptData = {
+      storeName:     options.storeName     ?? 'المتجر',
+      storeAddress:  options.storeAddress  ?? '',
+      storePhone:    options.storePhone    ?? '',
+      invoiceNumber: data.invoiceNumber,
+      date:          data.date,
+      customerName:  data.customerName     ?? '',
+      items:         data.items.map((i) => ({
+        name:      i.name,
+        qty:       i.quantity,
+        unitPrice: i.price,
+        total:     i.total,
+      })),
+      subtotal:      data.subtotal,
+      discount:      data.discount  ?? 0,
+      tax:           data.tax       ?? 0,
+      total:         data.total,
+      paidAmount:    data.paidAmount ?? 0,
+      change:        data.change    ?? 0,
+      paymentMethod: data.paymentMethod ?? '',
+      footerText:    options.footerText ?? 'شكراً لتعاملكم معنا',
+      currency:      options.currency   ?? 'EGP',
+      openDrawer:    false,
+    };
+    return submitAndWait({ printerId, type: 'receipt', receiptData });
+  }
+
+  // Browser / HTML fallback
   const settings = getPrintSettings();
   const size = options.receiptSize || settings.receiptSize;
-
   const content = generateInvoiceHTML(data, options);
   const css = getReceiptCSS(size);
 
   const printWindow = window.open('', '_blank', 'width=400,height=600');
-
   if (!printWindow) {
     return { success: false, error: 'تعذر فتح نافذة الطباعة' };
   }
@@ -314,7 +427,8 @@ export async function printInvoiceReceipt(
   return { success: true, message: 'تم فتح نافذة الطباعة' };
 }
 
-// تصدير كائن موحد للخدمة
+// ─── Unified service export ───────────────────────────────────────────────────
+
 export const printerService = {
   printBarcodeLabel,
   printBarcodeLabels,
@@ -324,3 +438,4 @@ export const printerService = {
 };
 
 export default printerService;
+

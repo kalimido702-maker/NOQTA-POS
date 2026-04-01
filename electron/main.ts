@@ -13,6 +13,7 @@ import {
   registerAutoUpdaterHandlers,
 } from "./handlers/autoUpdater.js";
 import { registerPrinterHandlers } from "./handlers/printerHandler.js";
+import { daemonManager } from "./daemon/daemonManager.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
@@ -131,15 +132,25 @@ if (!gotTheLock) {
   }
 
   // عند استعداد التطبيق
-  app.whenReady().then(() => {
+  app.whenReady().then(async () => {
     // Register License IPC handlers
     registerLicenseHandlers();
     // Register WhatsApp IPC handlers
     registerWhatsAppHandlers();
     // Register Auto-Update IPC handlers
     registerAutoUpdaterHandlers();
-    // Register Printer IPC handlers
+    // Register Printer IPC handlers (proxy to Go daemon)
     registerPrinterHandlers();
+
+    // Start the native Go print daemon
+    try {
+      await daemonManager.start();
+      console.log('[main] Print daemon started successfully');
+    } catch (err: any) {
+      console.error(`[main] Warning: print daemon failed to start: ${err.message}`);
+      // Non-fatal: app continues without daemon (printing will fail gracefully)
+    }
+
     // Create main window
     createWindow();
     // Initialize auto-updater with main window (only in production)
@@ -151,8 +162,14 @@ if (!gotTheLock) {
   // عند إغلاق جميع النوافذ
   app.on("window-all-closed", () => {
     if (process.platform !== "darwin") {
+      daemonManager.stop();
       app.quit();
     }
+  });
+
+  // إيقاف الـdaemon قبل الخروج
+  app.on("before-quit", () => {
+    daemonManager.stop();
   });
 
   // عند تفعيل التطبيق (macOS)
